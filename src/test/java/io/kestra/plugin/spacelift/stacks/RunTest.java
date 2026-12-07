@@ -11,6 +11,8 @@ import io.kestra.core.models.tasks.RunnableTaskException;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.spacelift.SpaceliftWireMock;
+import io.kestra.plugin.spacelift.runs.RunOutcome;
+import io.kestra.plugin.spacelift.runs.RunType;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +54,7 @@ class RunTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .stackId(Property.ofValue("infra-prod"))
+            .fetchLogs(Property.ofValue(false))
             .pollFrequency(Property.ofValue(Duration.ofSeconds(1)));
     }
 
@@ -119,12 +122,17 @@ class RunTest {
         SpaceliftWireMock.stubSession();
         SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
         SpaceliftWireMock.stubSequence("query RunState", "failed", state("PLANNING", false), state("FAILED", false));
+        SpaceliftWireMock.stubRunLog("FAILED", "Error: module not found\\n");
+        var runContext = runContextFactory.of();
 
-        var output = builder(wm).wait(Property.ofValue(true)).build().run(runContextFactory.of());
+        var output = builder(wm).wait(Property.ofValue(true)).fetchLogs(Property.ofValue(true)).build().run(runContext);
 
         assertThat(output.getRunId(), is("01RUN"));
         assertThat(output.getState(), is("FAILED"));
         assertThat(output.finalState(), is(Optional.of(State.Type.FAILED)));
+        try (var in = runContext.storage().getFile(output.getLogsUri())) {
+            assertThat(new String(in.readAllBytes()), is("=== PLANNING ===\nError: module not found\n"));
+        }
     }
 
     @Test
@@ -297,7 +305,7 @@ class RunTest {
             () -> builder(wm).wait(Property.ofValue(true)).maxDuration(Property.ofValue(Duration.ofMillis(500))).build().run(runContextFactory.of()));
 
         assertThat(error.getMessage(), containsString("Run 01RUN is still PLANNING after PT0.5S"));
-        var output = (Run.Output) error.getOutput();
+        var output = (RunOutcome) error.getOutput();
         assertThat(output.getRunId(), is("01RUN"));
         assertThat(output.getState(), is("PLANNING"));
         assertThat(error.getMessage(), containsString("/stack/infra-prod/run/01RUN"));
@@ -316,5 +324,44 @@ class RunTest {
 
         assertThat(output.getRunId(), is(nullValue()));
         assertThat(SpaceliftWireMock.requests("runTrigger").isEmpty(), is(true));
+    }
+
+    @Test
+    void returnsTheRunResultWhenTheLogsCannotBeFetched(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
+        SpaceliftWireMock.stubOperation("query RunState", state("FAILED", false));
+        stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("query RunDetails")).willReturn(aResponse().withStatus(502)));
+
+        var output = builder(wm).wait(Property.ofValue(true)).fetchLogs(Property.ofValue(true)).build().run(runContextFactory.of());
+
+        assertThat(output.getState(), is("FAILED"));
+        assertThat(output.getLogsUri(), is(nullValue()));
+    }
+
+    @Test
+    void doesNotDiscardAnUnconfirmedRunWhenKilledDuringTheLogFetch(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
+        SpaceliftWireMock.stubOperation("query RunState", state("UNCONFIRMED", false));
+        SpaceliftWireMock.stubOperation("runDiscard", """
+            {"data":{"runDiscard":{"id":"01RUN","state":"DISCARDED"}}}""");
+        stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("query RunDetails"))
+            .willReturn(okJson("""
+                {"data":{"stack":{"run":{"state":"UNCONFIRMED","history":[]}}}}""").withFixedDelay(1500)));
+        var task = builder(wm).wait(Property.ofValue(true)).fetchLogs(Property.ofValue(true)).build();
+        var running = CompletableFuture.supplyAsync(() -> {
+            try {
+                return task.run(runContextFactory.of());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        SpaceliftWireMock.awaitRequests("query RunDetails", 1);
+
+        task.kill();
+
+        assertThat(running.get(10, TimeUnit.SECONDS).getState(), is("UNCONFIRMED"));
+        assertThat(SpaceliftWireMock.requests("runDiscard").isEmpty(), is(true));
     }
 }

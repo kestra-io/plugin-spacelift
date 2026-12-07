@@ -1,0 +1,8 @@
+group: io.kestra.plugin.spacelift.runs
+name: "spacelift-runs"
+title: "Spacelift Runs"
+description: "Tasks to list, read, confirm, discard, retry and inspect Spacelift runs and to fetch their logs."
+body: "List and read the runs of a stack, review what a run plans to change, confirm, discard or retry it, and store its logs in internal storage."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"

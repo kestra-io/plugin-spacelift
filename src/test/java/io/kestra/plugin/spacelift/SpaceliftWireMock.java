@@ -77,4 +77,24 @@ public final class SpaceliftWireMock {
     public static JsonNode lastRequest(String marker) throws Exception {
         return requests(marker).getLast();
     }
+
+    // A run with one PLANNING phase that has logs and a final phase that has none, as Spacelift lists them, newest first.
+    public static void stubRunLog(String runState, String line) {
+        stubOperation("query RunDetails", """
+            {"data":{"stack":{"run":{"id":"01RUN","state":"%s","history":[
+              {"state":"%s","hasLogs":false,"stateVersion":2,"terminal":true},
+              {"state":"PLANNING","hasLogs":true,"stateVersion":1,"terminal":false}]}}}}""".formatted(runState, runState));
+        stubOperation("query RunLogs", logsPage(false, null, line));
+    }
+
+    public static String logsPage(boolean hasMore, String nextToken, String... messages) {
+        var json = new ArrayList<String>();
+        for (var message : messages) {
+            json.add("""
+                {"message":"%s","timestamp":1700000000}""".formatted(message));
+        }
+        return """
+            {"data":{"stack":{"run":{"logs":{"expired":false,"deleted":false,"hasMore":%s,"nextToken":%s,"messages":[%s]}}}}}"""
+            .formatted(hasMore, nextToken == null ? "null" : "\"%s\"".formatted(nextToken), String.join(",", json));
+    }
 }

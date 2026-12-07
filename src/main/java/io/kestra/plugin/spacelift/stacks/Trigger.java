@@ -17,7 +17,12 @@ import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVMetadata;
 import io.kestra.core.storages.kv.KVStore;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
+import io.kestra.plugin.spacelift.AbstractStackTask;
+import io.kestra.plugin.spacelift.SpaceliftClient;
 import io.kestra.plugin.spacelift.SpaceliftConnectionInterface;
+import io.kestra.plugin.spacelift.runs.RunLogs;
+import io.kestra.plugin.spacelift.runs.RunState;
+import io.kestra.plugin.spacelift.runs.RunType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -27,6 +32,7 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -82,7 +88,7 @@ import java.util.stream.Collectors;
                 tasks:
                   - id: notify
                     type: io.kestra.plugin.core.log.Log
-                    message: "Run {{ trigger.runId }} on {{ trigger.stackId }} is {{ trigger.state }}"
+                    message: "Run {{ trigger.runId }} on {{ trigger.stackId }} is {{ trigger.state }}, logs: {{ trigger.logsUri }}"
                 """
         )
     }
@@ -132,6 +138,16 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @PluginProperty(group = "processing")
     private Property<List<RunState>> states;
 
+    @Schema(
+        title = "Fetch the logs",
+        description = """
+            Whether to store the logs of the run that fired the trigger in internal storage and return their URI as `logsUri`. \
+            Defaults to `true`. A failure to fetch the logs does not stop the execution."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "execution")
+    private Property<Boolean> fetchLogs = Property.ofValue(true);
+
     @Schema(title = "Polling interval", description = "How often to look at the runs. Defaults to 5 minutes.")
     @Builder.Default
     @PluginProperty(group = "execution")
@@ -139,21 +155,25 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
+        try (var client = client(conditionContext.getRunContext())) {
+            return evaluate(client, conditionContext, context);
+        }
+    }
+
+    private Optional<Execution> evaluate(SpaceliftClient client, ConditionContext conditionContext, TriggerContext context) throws Exception {
         var runContext = conditionContext.getRunContext();
         var rStackId = AbstractStackTask.renderStackId(runContext, stackId);
         var rRunType = runContext.render(runType).as(RunType.class).orElse(RunType.TRACKED);
         var rStates = runContext.render(states).asList(RunState.class);
+        var rFetchLogs = runContext.render(fetchLogs).as(Boolean.class).orElse(true);
 
-        List<RunNode> runs;
-        try (var client = client(runContext)) {
-            var field = rRunType == RunType.PROPOSED ? "proposedRuns" : "runs";
-            var nodes = client.query(RUNS_QUERY.formatted(field), Map.of("stack", rStackId)).path("stack");
-            if (nodes.isMissingNode() || nodes.isNull()) {
-                throw AbstractStackTask.notFound(rStackId);
-            }
-            runs = new ArrayList<>();
-            nodes.path(field).forEach(node -> runs.add(MAPPER.convertValue(node, RunNode.class)));
+        var field = rRunType == RunType.PROPOSED ? "proposedRuns" : "runs";
+        var nodes = client.query(RUNS_QUERY.formatted(field), Map.of("stack", rStackId)).path("stack");
+        if (nodes.isMissingNode() || nodes.isNull()) {
+            throw AbstractStackTask.notFound(rStackId);
         }
+        var runs = new ArrayList<RunNode>();
+        nodes.path(field).forEach(node -> runs.add(MAPPER.convertValue(node, RunNode.class)));
 
         var kv = runContext.namespaceKv(context.getNamespace());
         var key = watermarkKey(context.getFlowId(), getId(), rStackId, rRunType, rStates);
@@ -190,6 +210,10 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         persistDelivered(kv, key, delivered);
 
         runContext.logger().info("Run {} on stack {} reached state {}, starting an execution.", target.id(), rStackId, target.state());
+        URI logsUri = null;
+        if (rFetchLogs) {
+            logsUri = RunLogs.fetchOrWarn(runContext, client, rStackId, target.id());
+        }
         var output = Output.builder()
             .stackId(rStackId)
             .runId(target.id())
@@ -198,6 +222,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .branch(target.branch())
             .commit(target.commit() == null ? null : target.commit().hash())
             .triggeredBy(target.triggeredBy())
+            .logsUri(logsUri)
             .build();
         return Optional.of(TriggerService.generateExecution(this, conditionContext, context, output));
     }
@@ -269,5 +294,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
         @Schema(title = "Triggered by", description = "User or system that started the run. Empty for a run started by a Git commit.")
         private final String triggeredBy;
+
+        @Schema(title = "Logs URI", description = "URI of the run logs in internal storage. Absent when `fetchLogs` is `false` or the logs could not be fetched.")
+        private final URI logsUri;
     }
 }

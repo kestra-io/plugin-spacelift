@@ -2,7 +2,7 @@ group: io.kestra.plugin.spacelift
 name: "spacelift"
 title: "Spacelift"
 description: "Run and manage Spacelift stacks from Kestra flows."
-body: "List, create, update, lock, run and delete Spacelift stacks, and start a flow when a run fails or waits for a confirmation."
+body: "List, create, update, lock, run and delete Spacelift stacks, review, confirm, discard and retry their runs, read run logs, and start a flow when a run fails or waits for a confirmation."
 videos: []
 createdBy: "Kestra Core Team"
 managedBy: "Kestra Core Team"
