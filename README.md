@@ -39,14 +39,29 @@
 
 ## Why
 
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
+- Spacelift runs your infrastructure as code. This plugin lets a Kestra flow list the stacks that need attention, start or preview a run, lock a stack during maintenance, and react when a run fails or waits for a confirmation.
+- Authentication uses a Spacelift API key, or an OIDC token from the Kestra issuer so that no Spacelift secret is stored in Kestra.
 
 ## What
 
-- Provides plugin components under `io.kestra.plugin.spacelift`.
-- Includes classes such as `Example`, `Trigger`.
+- `io.kestra.plugin.spacelift.stacks`: `List`, `Get`, `Create`, `Update`, `Delete`, `Lock`, `Unlock`, `Run` and the polling `Trigger`.
+- Every task takes `endpoint`, `apiKeyId` and exactly one of `apiKeySecret` or `oidcToken`. See [the how-to doc](src/main/resources/doc/io.kestra.plugin.spacelift.md) for authentication and for how a run state maps to the task state.
+
+```yaml
+id: spacelift_stacks_needing_attention
+namespace: company.team
+
+tasks:
+  - id: failed_stacks
+    type: io.kestra.plugin.spacelift.stacks.List
+    endpoint: https://my-account.app.spacelift.io
+    apiKeyId: "{{ secret('SPACELIFT_API_KEY_ID') }}"
+    apiKeySecret: "{{ secret('SPACELIFT_API_KEY_SECRET') }}"
+    filters:
+      state:
+        - FAILED
+    fetchType: FETCH
+```
 
 ## Running Kestra locally with this plugin
 

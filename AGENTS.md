@@ -3,13 +3,11 @@
 ## What
 
 - Provides plugin components under `io.kestra.plugin.spacelift`.
-- Includes classes such as `Example`, `Trigger`.
+- Tasks and a trigger for Spacelift stacks, in `io.kestra.plugin.spacelift.stacks`.
 
 ## Why
 
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
+- Flows need to list, manage and run Spacelift stacks, and to react when a run fails or waits for a confirmation, without calling the GraphQL API by hand.
 
 ## How
 
@@ -17,22 +15,26 @@
 
 Single-module plugin. Source packages under `io.kestra.plugin`:
 
-- `spacelift`
+- `spacelift`: shared connection code, no tasks.
+- `spacelift.stacks`: tasks and the trigger.
 
-Infrastructure dependencies (Docker Compose services):
-
-- `app`
+The plugin talks to the Spacelift GraphQL endpoint (`<endpoint>/graphql`) with Kestra's HTTP client. Tests use WireMock, there is no Docker service.
 
 ### Key Plugin Classes
 
-- `io.kestra.plugin.spacelift.Example`
+- `io.kestra.plugin.spacelift.SpaceliftClient`: exchanges the API key secret or OIDC token for a session token (renewed when it expires), posts GraphQL documents, maps HTTP and GraphQL errors to actionable messages.
+- `io.kestra.plugin.spacelift.SpaceliftConnectionInterface`: connection properties shared by `AbstractSpaceliftTask` and the trigger.
+- `io.kestra.plugin.spacelift.stacks.List`, `Get`, `Create`, `Update`, `Delete`, `Lock`, `Unlock`, `Run`
+- `io.kestra.plugin.spacelift.stacks.Trigger`: polling trigger, keeps delivered `runId:state` entries in the namespace KV store, so a run fires once per watched state.
 
 ### Project Structure
 
 ```
 plugin-spacelift/
 ├── src/main/java/io/kestra/plugin/spacelift/
+│   └── stacks/
 ├── src/test/java/io/kestra/plugin/spacelift/
+├── src/main/resources/doc/io.kestra.plugin.spacelift.md
 ├── build.gradle
 └── README.md
 ```
@@ -40,6 +42,7 @@ plugin-spacelift/
 ## Local rules
 
 - Base the wording on the implemented packages and classes, not on template README text.
+- A task state follows the run state: see `RunState.taskState` and the how-to doc before changing it.
 
 ## References
 
