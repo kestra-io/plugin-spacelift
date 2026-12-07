@@ -338,4 +338,30 @@ class RunTest {
         assertThat(output.getState(), is("FAILED"));
         assertThat(output.getLogsUri(), is(nullValue()));
     }
+
+    @Test
+    void doesNotDiscardAnUnconfirmedRunWhenKilledDuringTheLogFetch(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
+        SpaceliftWireMock.stubOperation("query RunState", state("UNCONFIRMED", false));
+        SpaceliftWireMock.stubOperation("runDiscard", """
+            {"data":{"runDiscard":{"id":"01RUN","state":"DISCARDED"}}}""");
+        stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("query RunDetails"))
+            .willReturn(okJson("""
+                {"data":{"stack":{"run":{"state":"UNCONFIRMED","history":[]}}}}""").withFixedDelay(1500)));
+        var task = builder(wm).wait(Property.ofValue(true)).fetchLogs(Property.ofValue(true)).build();
+        var running = CompletableFuture.supplyAsync(() -> {
+            try {
+                return task.run(runContextFactory.of());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        SpaceliftWireMock.awaitRequests("query RunDetails", 1);
+
+        task.kill();
+
+        assertThat(running.get(10, TimeUnit.SECONDS).getState(), is("UNCONFIRMED"));
+        assertThat(SpaceliftWireMock.requests("runDiscard").isEmpty(), is(true));
+    }
 }

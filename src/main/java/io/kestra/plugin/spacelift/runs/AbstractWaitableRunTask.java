@@ -7,9 +7,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.RunnableTaskException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.spacelift.AbstractStackTask;
 import io.kestra.plugin.spacelift.SpaceliftClient;
 import io.kestra.plugin.spacelift.SpaceliftTransientException;
-import io.kestra.plugin.spacelift.AbstractStackTask;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AccessLevel;
 import lombok.Builder;
@@ -124,6 +124,8 @@ public abstract class AbstractWaitableRunTask extends AbstractStackTask implemen
         var logger = runContext.logger();
         var runUrl = client.runUrl(rStackId, runId);
         var state = waitForRun(client, rStackId, runId, settings.pollFrequency(), settings.maxDuration(), runUrl, logger);
+        // The wait is over, so a kill during the log fetch must not cancel a run the task already reached.
+        killable.set(null);
         var taskState = RunState.taskState(state);
         if (taskState.isEmpty()) {
             logger.info("Stopped waiting for run {}, its state is {}.", runId, state);

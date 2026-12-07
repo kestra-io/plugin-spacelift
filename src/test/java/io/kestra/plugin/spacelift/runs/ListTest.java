@@ -6,11 +6,13 @@ import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.spacelift.SpaceliftWireMock;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -84,16 +86,33 @@ class ListTest {
     }
 
     @Test
-    void stopsAtTheLimitAndReadsProposedRuns(WireMockRuntimeInfo wm) throws Exception {
+    void readsProposedRunsAndReturnsOnlyTheFirstForFetchOne(WireMockRuntimeInfo wm) throws Exception {
         SpaceliftWireMock.stubSession();
-        stubFirstPage(page("proposedRuns", run("R3", "FINISHED"), run("R2", "FINISHED"), run("R1", "FINISHED")));
+        stubFirstPage(page("proposedRuns", run("R3", "FINISHED"), run("R2", "FINISHED")));
 
-        var output = builder(wm).runType(Property.ofValue(RunType.PROPOSED)).limit(Property.ofValue(2)).fetchType(Property.ofValue(FetchType.FETCH_ONE)).build()
+        var output = builder(wm).runType(Property.ofValue(RunType.PROPOSED)).fetchType(Property.ofValue(FetchType.FETCH_ONE)).build()
             .run(runContextFactory.of());
 
         assertThat(output.getSize(), is(1L));
         assertThat(((Map<?, ?>) output.getRow()).get("id"), is("R3"));
         assertThat(SpaceliftWireMock.lastRequest("query RunList").path("query").asText(), containsString("proposedRuns(before: $before)"));
         assertThat(SpaceliftWireMock.requests("query RunList").size(), is(1));
+    }
+
+    @Test
+    void storesOnlyTheFirstRunsUpToTheLimit(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        stubFirstPage(page("runs", run("R3", "FINISHED"), run("R2", "FINISHED"), run("R1", "FINISHED")));
+        var runContext = runContextFactory.of();
+
+        var output = builder(wm).limit(Property.ofValue(2)).fetchType(Property.ofValue(FetchType.STORE)).build().run(runContext);
+
+        var stored = new ArrayList<Object>();
+        try (var in = runContext.storage().getFile(output.getUri())) {
+            FileSerde.read(in, stored::add);
+        }
+        assertThat(output.getSize(), is(2L));
+        assertThat(stored.size(), is(2));
+        assertThat(((Map<?, ?>) stored.getLast()).get("id"), is("R2"));
     }
 }

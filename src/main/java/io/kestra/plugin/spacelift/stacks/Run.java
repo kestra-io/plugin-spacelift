@@ -34,7 +34,7 @@ import java.util.HashMap;
         The task state follows the run: a `FAILED` run fails the task, a `CANCELED`, `DISCARDED` or `STOPPED` run ends it as a warning, \
         and every other state is a success. The outputs `runId`, `state` and `logsUri` are returned in all cases, so a failure branch can still use them. \
         With `fetchLogs`, the logs of the run are stored in internal storage once the wait is over, including for a failed run. \
-        If the execution is killed, or the task `timeout` is reached, the task is killed and the run is cancelled, discarded or stopped, depending on its state."""
+        If the execution is killed, or the task `timeout` is reached, while the task waits for the run, the run is cancelled, discarded or stopped, depending on its state. A kill after the wait, during the log fetch, leaves the run alone."""
 )
 @Plugin(
     examples = {

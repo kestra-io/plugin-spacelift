@@ -30,7 +30,7 @@ import java.util.Map;
         Whether to retry, and how many times, is left to the flow. \
         With `wait` set to `true`, the task waits until the new run reaches a final state or `UNCONFIRMED`, like `stacks.Run`, \
         and the task state follows the new run: a `FAILED` run fails the task, a `CANCELED`, `DISCARDED` or `STOPPED` run ends it as a warning. \
-        If the execution is killed, or the task `timeout` is reached, the new run is cancelled, discarded or stopped, depending on its state."""
+        If the execution is killed, or the task `timeout` is reached, while the task waits for the new run, the run is cancelled, discarded or stopped, depending on its state. A kill after the wait, during the log fetch, leaves the run alone."""
 )
 @Plugin(
     examples = {

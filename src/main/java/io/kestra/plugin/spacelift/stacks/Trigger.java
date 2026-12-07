@@ -165,6 +165,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var rStackId = AbstractStackTask.renderStackId(runContext, stackId);
         var rRunType = runContext.render(runType).as(RunType.class).orElse(RunType.TRACKED);
         var rStates = runContext.render(states).asList(RunState.class);
+        var rFetchLogs = runContext.render(fetchLogs).as(Boolean.class).orElse(true);
 
         var field = rRunType == RunType.PROPOSED ? "proposedRuns" : "runs";
         var nodes = client.query(RUNS_QUERY.formatted(field), Map.of("stack", rStackId)).path("stack");
@@ -210,7 +211,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
         runContext.logger().info("Run {} on stack {} reached state {}, starting an execution.", target.id(), rStackId, target.state());
         URI logsUri = null;
-        if (runContext.render(fetchLogs).as(Boolean.class).orElse(true)) {
+        if (rFetchLogs) {
             logsUri = RunLogs.fetchOrWarn(runContext, client, rStackId, target.id());
         }
         var output = Output.builder()
