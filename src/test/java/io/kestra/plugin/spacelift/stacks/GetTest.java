@@ -38,7 +38,7 @@ class GetTest {
     void returnsTheStack(WireMockRuntimeInfo wm) throws Exception {
         SpaceliftWireMock.stubSession();
         SpaceliftWireMock.stubOperation("query Stack(", """
-            {"data":{"stack":{"id":"infra-prod","name":"Infra prod","state":"FAILED","repository":"infrastructure","branch":"main",
+            {"data":{"stack":{"id":"infra-prod","name":"Infra prod","state":"FAILED","namespace":"acme","repository":"infrastructure","branch":"main",
             "projectRoot":"network","labels":["production","aws"],"space":"root","trackedCommit":{"hash":"abc123"},
             "isDrifted":true,"blocker":{"id":"01RUN"}}}}""");
 
@@ -46,11 +46,24 @@ class GetTest {
 
         assertThat(output.getId(), is("infra-prod"));
         assertThat(output.getState(), is("FAILED"));
+        assertThat(output.getRepository(), is("acme/infrastructure"));
         assertThat(output.getLabels(), is(List.of("production", "aws")));
         assertThat(output.getTrackedCommit(), is("abc123"));
         assertThat(output.getIsDrifted(), is(true));
         assertThat(output.getBlockingRunId(), is("01RUN"));
         assertThat(SpaceliftWireMock.lastRequest("query Stack(").path("variables").path("id").asText(), is("infra-prod"));
+    }
+
+    @Test
+    void returnsTheBareRepositoryNameWithoutAnOwner(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("query Stack(", """
+            {"data":{"stack":{"id":"infra-prod","name":"Infra prod","state":"FINISHED","namespace":"","repository":"infrastructure","branch":"main",
+            "projectRoot":null,"labels":[],"space":"root","trackedCommit":null,"isDrifted":null,"blocker":null}}}""");
+
+        var output = task(wm).run(runContextFactory.of());
+
+        assertThat(output.getRepository(), is("infrastructure"));
     }
 
     @Test

@@ -94,6 +94,21 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
     @PluginProperty(group = "advanced")
     private Property<Boolean> manageState = Property.ofValue(true);
 
+    // The settings of the user go over the defaults of the vendor, so a partial config keeps the required defaults.
+    private static Map<String, Object> vendorConfig(Vendor selected, Object userConfig) {
+        var key = selected.inputKey();
+        var provided = userConfig instanceof Map<?, ?> map ? map : Map.of();
+        if (provided.keySet().stream().anyMatch(name -> !key.equals(String.valueOf(name)))) {
+            throw new IllegalArgumentException("input.vendorConfig has settings for '%s' but vendor is %s, use input.vendorConfig.%s".formatted(provided.keySet(), selected, key));
+        }
+        var settings = provided.get(key) instanceof Map<?, ?> map ? map : Map.of();
+        var missing = selected.requiredFields().stream().filter(field -> !settings.containsKey(field)).toList();
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("A %s stack needs %s in input.vendorConfig.%s, set them there".formatted(selected, String.join(", ", missing), key));
+        }
+        return Map.of(key, deepMerge(selected.defaultConfig(), settings));
+    }
+
     @Override
     public StackSummary run(RunContext runContext) throws Exception {
         if (runContext.render(provider).as(VcsProvider.class).isEmpty()) {
@@ -106,14 +121,8 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
         rInput.putAll(definition(runContext));
         var rAdditionalInput = additionalInput(runContext);
         var rVendor = runContext.render(vendor).as(Vendor.class);
-        if (rVendor.isPresent()) {
-            var requiredFields = rVendor.get().requiredFields();
-            if (!requiredFields.isEmpty() && !rAdditionalInput.containsKey(VENDOR_CONFIG)) {
-                throw new IllegalArgumentException("A %s stack needs %s in input.vendorConfig.%s, set them there".formatted(rVendor.get(), String.join(", ", requiredFields), rVendor.get().inputKey()));
-            }
-            rInput.put(VENDOR_CONFIG, Map.of(rVendor.get().inputKey(), rVendor.get().defaultConfig()));
-        }
         rInput.putAll(rAdditionalInput);
+        rVendor.ifPresent(selected -> rInput.put(VENDOR_CONFIG, vendorConfig(selected, rAdditionalInput.get(VENDOR_CONFIG))));
 
         var variables = Map.<String, Object>of(
             "input", rInput,

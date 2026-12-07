@@ -140,26 +140,23 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
             switch (field.getKey()) {
                 case "hooks" -> value.properties().forEach(hook -> putNode(result, hook.getKey(), hook.getValue()));
                 case "workerPool" -> putNode(result, "workerPool", value.path("id"));
-                case VENDOR_CONFIG -> Vendor.fromTypename(value.path("__typename").asText(null)).ifPresent(vendor -> {
+                case VENDOR_CONFIG -> {
+                    if (value.isNull() || value.isMissingNode()) {
+                        break;
+                    }
+                    var typename = value.path("__typename").asText(null);
+                    // Sending no vendorConfig would make Spacelift reset the stack to Terraform.
+                    var vendor = Vendor.fromTypename(typename).orElseThrow(() -> new IllegalStateException(
+                        "The stack uses the vendor configuration '%s', which this plugin does not know. Set input.vendorConfig with its full settings or upgrade the plugin".formatted(typename)));
                     var config = new LinkedHashMap<String, Object>();
                     value.properties().stream()
                         .filter(entry -> !"__typename".equals(entry.getKey()))
                         .forEach(entry -> putNode(config, OPEN_TOFU_ALIAS.equals(entry.getKey()) ? "workflowTool" : entry.getKey(), entry.getValue()));
                     result.put(VENDOR_CONFIG, Map.of(vendor.inputKey(), config));
-                });
+                }
                 case "vcsIntegration" -> putNode(result, "vcsIntegrationId", value.path("id"));
                 default -> putNode(result, field.getKey(), value);
             }
-        });
-        return result;
-    }
-
-    private static Map<String, Object> deepMerge(Map<?, ?> base, Map<?, ?> override) {
-        var result = new LinkedHashMap<String, Object>();
-        base.forEach((key, value) -> result.put(String.valueOf(key), value));
-        override.forEach((key, value) -> {
-            var existing = result.get(String.valueOf(key));
-            result.put(String.valueOf(key), existing instanceof Map<?, ?> existingMap && value instanceof Map<?, ?> valueMap ? deepMerge(existingMap, valueMap) : value);
         });
         return result;
     }

@@ -94,6 +94,31 @@ class CreateTest {
     }
 
     @Test
+    void keepsTheTerragruntDefaultsWhenOnlyPartOfTheConfigIsGiven(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("stackCreate", """
+            {"data":{"stackCreate":STACK}}""".replace("STACK", STACK));
+
+        builder(wm).vendor(Property.ofValue(Vendor.TERRAGRUNT))
+            .input(Property.ofValue(Map.of("vendorConfig", Map.of("terragrunt", Map.of("terragruntVersion", "0.67.0")))))
+            .build().run(runContextFactory.of());
+
+        var config = SpaceliftWireMock.lastRequest("stackCreate").path("variables").path("input").path("vendorConfig").path("terragrunt");
+        assertThat(config.path("terragruntVersion").asText(), is("0.67.0"));
+        assertThat(config.path("useRunAll").asBoolean(true), is(false));
+        assertThat(config.path("useSmartSanitization").asBoolean(true), is(false));
+    }
+
+    @Test
+    void rejectsAVendorConfigForAnotherVendor(WireMockRuntimeInfo wm) {
+        var error = assertThrows(IllegalArgumentException.class, () -> builder(wm).vendor(Property.ofValue(Vendor.TERRAGRUNT))
+            .input(Property.ofValue(Map.of("vendorConfig", Map.of("pulumi", Map.of("stackName", "dev")))))
+            .build().run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("input.vendorConfig.terragrunt"));
+    }
+
+    @Test
     void namesTheRequiredFieldsOfAPulumiStackBeforeCallingSpacelift(WireMockRuntimeInfo wm) {
         var error = assertThrows(IllegalArgumentException.class, () -> builder(wm).vendor(Property.ofValue(Vendor.PULUMI)).build().run(runContextFactory.of()));
 

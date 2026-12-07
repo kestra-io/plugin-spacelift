@@ -91,7 +91,7 @@ class ListTest {
         SpaceliftWireMock.stubOperation("searchStacks", page("c", false));
 
         builder(wm).filters(StackFilters.builder()
-            .repository(Property.ofValue(List.of("infra", "platform")))
+            .repository(Property.ofValue(List.of("my-org/infrastructure", "my-org/platform")))
             .labels(Property.ofValue(List.of("production")))
             .state(Property.ofValue(List.of(StackState.FAILED, StackState.UNCONFIRMED)))
             .vendor(Property.ofValue(List.of(Vendor.OPENTOFU)))
@@ -106,7 +106,7 @@ class ListTest {
         assertThat(input.path("fullTextSearch").asText(), is("network"));
         var predicates = input.path("predicates");
         assertThat(predicates.size(), is(8));
-        assertThat(predicates.path(0), is(JacksonMapper.ofJson().readTree("{\"field\":\"repository\",\"constraint\":{\"stringMatches\":[\"infra\",\"platform\"]}}")));
+        assertThat(predicates.path(0), is(JacksonMapper.ofJson().readTree("{\"field\":\"repository\",\"constraint\":{\"stringMatches\":[\"my-org/infrastructure\",\"my-org/platform\"]}}")));
         assertThat(predicates.get(1), is(JacksonMapper.ofJson().readTree("{\"field\":\"label\",\"constraint\":{\"stringMatches\":[\"production\"]}}")));
         assertThat(predicates.get(2), is(JacksonMapper.ofJson().readTree("{\"field\":\"space\",\"constraint\":{\"hierarchyNodeValueEquals\":[\"root\"]}}")));
         assertThat(predicates.get(3), is(JacksonMapper.ofJson().readTree("{\"field\":\"state\",\"constraint\":{\"enumEquals\":[\"FAILED\",\"UNCONFIRMED\"]}}")));

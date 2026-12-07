@@ -7,6 +7,7 @@ import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.RunnableTaskException;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.spacelift.SpaceliftWireMock;
@@ -292,10 +293,13 @@ class RunTest {
         SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
         SpaceliftWireMock.stubOperation("query RunState", state("PLANNING", false));
 
-        var error = assertThrows(IllegalStateException.class,
+        var error = assertThrows(RunnableTaskException.class,
             () -> builder(wm).wait(Property.ofValue(true)).maxDuration(Property.ofValue(Duration.ofMillis(500))).build().run(runContextFactory.of()));
 
         assertThat(error.getMessage(), containsString("Run 01RUN is still PLANNING after PT0.5S"));
+        var output = (Run.Output) error.getOutput();
+        assertThat(output.getRunId(), is("01RUN"));
+        assertThat(output.getState(), is("PLANNING"));
         assertThat(error.getMessage(), containsString("/stack/infra-prod/run/01RUN"));
         assertThat(SpaceliftWireMock.requests("runCancel").isEmpty(), is(true));
         assertThat(SpaceliftWireMock.requests("runStop").isEmpty(), is(true));

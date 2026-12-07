@@ -103,6 +103,17 @@ public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
         target.put("repository", repository.substring(slash + 1));
     }
 
+
+    protected static Map<String, Object> deepMerge(Map<?, ?> base, Map<?, ?> override) {
+        var result = new LinkedHashMap<String, Object>();
+        base.forEach((key, value) -> result.put(String.valueOf(key), value));
+        override.forEach((key, value) -> {
+            var existing = result.get(String.valueOf(key));
+            result.put(String.valueOf(key), existing instanceof Map<?, ?> existingMap && value instanceof Map<?, ?> valueMap ? deepMerge(existingMap, valueMap) : value);
+        });
+        return result;
+    }
+
     protected static void put(Map<String, Object> target, String key, Object value) {
         if (value != null) {
             target.put(key, value);

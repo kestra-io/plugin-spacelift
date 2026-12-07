@@ -89,6 +89,19 @@ class UpdateTest {
     }
 
     @Test
+    void refusesAVendorConfigItDoesNotKnow(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("query StackDefinition", """
+            {"data":{"stack":{"branch":"main","vendorConfig":{"__typename":"StackConfigVendorNewTool"}}}}""");
+
+        var error = assertThrows(IllegalStateException.class, () -> builder(wm).build().run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("StackConfigVendorNewTool"));
+        assertThat(error.getMessage(), containsString("input.vendorConfig"));
+        assertThat(SpaceliftWireMock.requests("mutation StackUpdate").isEmpty(), is(true));
+    }
+
+    @Test
     void splitsTheRepositoryAtTheLastSlash(WireMockRuntimeInfo wm) throws Exception {
         stubCurrentStack();
         SpaceliftWireMock.stubOperation("mutation StackUpdate", """

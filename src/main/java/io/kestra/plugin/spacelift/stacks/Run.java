@@ -7,11 +7,11 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.RunnableTaskException;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.spacelift.SpaceliftClient;
 import io.kestra.plugin.spacelift.SpaceliftTransientException;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -236,9 +236,14 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
         return lastState.get();
     }
 
-    private void failIfPastDeadline(Instant deadline, String runId, Duration maxDuration, String runUrl) {
+    // The outputs go with the failure so that a flow can still read the run ID.
+    private void failIfPastDeadline(Instant deadline, String runId, Duration maxDuration, String runUrl) throws RunnableTaskException {
         if (Instant.now().isAfter(deadline)) {
-            throw new IllegalStateException("Run %s is still %s after %s. It keeps running in Spacelift: %s".formatted(runId, lastState.get(), maxDuration, runUrl));
+            var state = lastState.get();
+            throw new RunnableTaskException(
+                "Run %s is still %s after %s. It keeps running in Spacelift: %s".formatted(runId, state == null ? "unknown" : state, maxDuration, runUrl),
+                Output.builder().runId(runId).state(state).build()
+            );
         }
     }
 
