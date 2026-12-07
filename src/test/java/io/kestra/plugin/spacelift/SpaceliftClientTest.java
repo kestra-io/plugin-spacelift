@@ -1,5 +1,6 @@
 package io.kestra.plugin.spacelift;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
@@ -21,6 +22,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
@@ -163,6 +165,32 @@ class SpaceliftClientTest {
 
             assertThat(error instanceof SpaceliftTransientException, is(false));
             assertThat(error.getMessage(), containsString("check the endpoint"));
+        }
+    }
+
+    @Test
+    void retriesARefusedConnectionOnceTheEndpointHasAnswered() throws Exception {
+        var server = new WireMockServer(options().dynamicPort());
+        server.start();
+        server.stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("apiKeyUser")).willReturn(okJson(SpaceliftWireMock.session(Instant.now().plusSeconds(3600)))));
+        server.stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("viewer")).willReturn(okJson("""
+            {"data":{"viewer":{"id":"me"}}}""")));
+        var task = Get.builder()
+            .id(IdUtils.create())
+            .type(Get.class.getName())
+            .endpoint(Property.ofValue(server.baseUrl()))
+            .apiKeyId(Property.ofValue("key-id"))
+            .apiKeySecret(Property.ofValue("s"))
+            .stackId(Property.ofValue("stack"))
+            .build();
+
+        try (var client = task.client(runContextFactory.of())) {
+            client.query(DOCUMENT, Map.of());
+            server.stop();
+
+            var error = assertThrows(SpaceliftTransientException.class, () -> client.query(DOCUMENT, Map.of()));
+
+            assertThat(error.getMessage(), containsString("check the network"));
         }
     }
 

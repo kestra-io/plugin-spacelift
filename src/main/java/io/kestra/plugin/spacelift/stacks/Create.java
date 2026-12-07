@@ -97,10 +97,7 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
     // The settings of the user go over the defaults of the vendor, so a partial config keeps the required defaults.
     private static Map<String, Object> vendorConfig(Vendor selected, Object userConfig) {
         var key = selected.inputKey();
-        var provided = userConfig instanceof Map<?, ?> map ? map : Map.of();
-        if (provided.keySet().stream().anyMatch(name -> !key.equals(String.valueOf(name)))) {
-            throw new IllegalArgumentException("input.vendorConfig has settings for '%s' but vendor is %s, use input.vendorConfig.%s".formatted(provided.keySet(), selected, key));
-        }
+        var provided = requireVendorKey(userConfig, key);
         var settings = provided.get(key) instanceof Map<?, ?> map ? map : Map.of();
         var missing = selected.requiredFields().stream().filter(field -> !settings.containsKey(field)).toList();
         if (!missing.isEmpty()) {

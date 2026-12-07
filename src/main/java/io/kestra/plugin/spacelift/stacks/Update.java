@@ -117,6 +117,7 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
             rInput.putAll(rAdditionalInput);
             // A partial vendorConfig, such as only the version, must not wipe the other vendor settings.
             if (currentVendorConfig instanceof Map<?, ?> currentConfig && rAdditionalInput.get(VENDOR_CONFIG) instanceof Map<?, ?> override) {
+                requireVendorKey(override, String.valueOf(currentConfig.keySet().iterator().next()));
                 rInput.put(VENDOR_CONFIG, deepMerge(currentConfig, override));
             }
             // Spacelift refuses a VCS integration ID for a GitHub repository.

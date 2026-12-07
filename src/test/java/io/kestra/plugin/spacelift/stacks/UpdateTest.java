@@ -89,6 +89,17 @@ class UpdateTest {
     }
 
     @Test
+    void refusesAVendorConfigOfAnotherVendor(WireMockRuntimeInfo wm) throws Exception {
+        stubCurrentStack();
+
+        var error = assertThrows(IllegalArgumentException.class, () -> builder(wm).input(Property.ofValue(Map.of("vendorConfig", Map.of("terraform", Map.of("version", "1.5.0"))))).build().run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("terraform"));
+        assertThat(error.getMessage(), containsString("'opentofu'"));
+        assertThat(SpaceliftWireMock.requests("mutation StackUpdate").isEmpty(), is(true));
+    }
+
+    @Test
     void refusesAVendorConfigItDoesNotKnow(WireMockRuntimeInfo wm) throws Exception {
         SpaceliftWireMock.stubSession();
         SpaceliftWireMock.stubOperation("query StackDefinition", """

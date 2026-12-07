@@ -103,6 +103,14 @@ public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
         target.put("repository", repository.substring(slash + 1));
     }
 
+    // Returns the user vendorConfig as a map, after checking it only holds the key of the vendor the stack uses.
+    protected static Map<?, ?> requireVendorKey(Object userConfig, String key) {
+        var provided = userConfig instanceof Map<?, ?> map ? map : Map.of();
+        if (provided.keySet().stream().anyMatch(name -> !key.equals(String.valueOf(name)))) {
+            throw new IllegalArgumentException("input.vendorConfig has settings for %s but the stack uses '%s', use input.vendorConfig.%s only".formatted(provided.keySet(), key, key));
+        }
+        return provided;
+    }
 
     protected static Map<String, Object> deepMerge(Map<?, ?> base, Map<?, ?> override) {
         var result = new LinkedHashMap<String, Object>();

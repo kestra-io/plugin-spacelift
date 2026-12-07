@@ -194,11 +194,22 @@ class TriggerTest {
         var trigger = trigger(wm);
         var ctx = TestsUtils.mockTrigger(runContextFactory, trigger);
         var flowId = ctx.getValue().getFlowId();
-        var key = Trigger.watermarkKey(flowId, trigger.getId(), "infra-prod", RunType.TRACKED);
+        var key = Trigger.watermarkKey(flowId, trigger.getId(), "infra-prod", RunType.TRACKED, List.of());
         ctx.getKey().getRunContext().namespaceKv(ctx.getValue().getNamespace()).put(key, new KVValueAndMetadata(new KVMetadata(null, (Instant) null), "not a list"));
 
         var error = assertThrows(IllegalStateException.class, () -> trigger.evaluate(ctx.getKey(), ctx.getValue()));
 
         assertThat(error.getMessage(), containsString("refusing to treat it as a first poll"));
+    }
+
+    @Test
+    void keysTheWatermarkOnTheWatchedStatesWhateverTheirOrder() {
+        var finished = Trigger.watermarkKey("flow", "trigger", "stack", RunType.TRACKED, List.of(RunState.FINISHED));
+        var both = Trigger.watermarkKey("flow", "trigger", "stack", RunType.TRACKED, List.of(RunState.FINISHED, RunState.FAILED));
+        var reversed = Trigger.watermarkKey("flow", "trigger", "stack", RunType.TRACKED, List.of(RunState.FAILED, RunState.FINISHED));
+
+        assertThat(finished.equals(both), is(false));
+        assertThat(both, is(reversed));
+        assertThat(both.matches("[a-zA-Z0-9][a-zA-Z0-9._-]*"), is(true));
     }
 }

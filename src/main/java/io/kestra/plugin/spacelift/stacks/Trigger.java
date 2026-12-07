@@ -53,6 +53,7 @@ import java.util.stream.Collectors;
         A run fires once per configured state, so a run that reaches `UNCONFIRMED` and later `FAILED` fires twice when both are listed. \
         The first poll fires nothing and only records the runs already in a configured state, so that old runs do not flood the flow. \
         If several runs match, one execution starts per poll, oldest first. \
+        A run that leaves the page of recent runs before its turn does not fire. \
         The delivered runs are kept in the namespace KV store.
 
         Authenticate with `apiKeySecret`. `oidcToken()` needs a running execution, so it is not available to a trigger."""
@@ -155,7 +156,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
 
         var kv = runContext.namespaceKv(context.getNamespace());
-        var key = watermarkKey(context.getFlowId(), getId(), rStackId, rRunType);
+        var key = watermarkKey(context.getFlowId(), getId(), rStackId, rRunType, rStates);
         var delivered = readDelivered(kv, key);
 
         var pageIds = runs.stream().map(RunNode::id).collect(Collectors.toSet());
@@ -182,6 +183,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
 
         var target = pending.getFirst();
+        if (pending.size() > 1) {
+            runContext.logger().warn("{} more runs on stack {} are waiting and will start one per poll. Lower interval if this backlog keeps growing.", pending.size() - 1, rStackId);
+        }
         delivered.add(entry(target));
         persistDelivered(kv, key, delivered);
 
@@ -199,9 +203,11 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     }
 
     // Each segment is length-prefixed so that ("ab", "c") and ("a", "bc") cannot share a key.
-    static String watermarkKey(String flowId, String triggerId, String stack, RunType runType) {
-        return "spacelift_watermark_%d_%s_%d_%s_%d_%s_%d_%s".formatted(
-            flowId.length(), flowId, triggerId.length(), triggerId, stack.length(), stack, runType.name().length(), runType);
+    // The watched states are part of the key, so changing them takes a fresh baseline.
+    static String watermarkKey(String flowId, String triggerId, String stack, RunType runType, List<RunState> states) {
+        var watched = states.isEmpty() ? "default" : states.stream().map(Enum::name).sorted().collect(Collectors.joining("."));
+        return "spacelift_watermark_%d_%s_%d_%s_%d_%s_%d_%s_%d_%s".formatted(
+            flowId.length(), flowId, triggerId.length(), triggerId, stack.length(), stack, runType.name().length(), runType, watched.length(), watched);
     }
 
     private static String entry(RunNode run) {

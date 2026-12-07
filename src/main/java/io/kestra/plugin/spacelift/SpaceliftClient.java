@@ -47,6 +47,7 @@ public final class SpaceliftClient implements Closeable {
     private final Duration readIdleTimeout;
 
     private boolean isOidc;
+    private boolean hasConnected;
     private String jwt;
     private Instant jwtValidUntil = Instant.EPOCH;
 
@@ -189,6 +190,7 @@ public final class SpaceliftClient implements Closeable {
             }
             throw e;
         }
+        hasConnected = true;
         if (StringUtils.isBlank(body)) {
             throw new IllegalStateException("Spacelift returned an empty response from %s, check the endpoint URL".formatted(graphqlUri));
         }
@@ -224,7 +226,9 @@ public final class SpaceliftClient implements Closeable {
         if (causes.stream().anyMatch(InterruptedIOException.class::isInstance)) {
             return new SpaceliftTransientException("Spacelift did not answer at %s within %ds%s".formatted(graphqlUri, readIdleTimeout.toSeconds(), detail), e);
         }
-        if (causes.stream().anyMatch(cause -> cause instanceof UnknownHostException || cause instanceof SSLException || cause instanceof ConnectException)) {
+        // After a first answer the endpoint is known to be right, so a refused connection or a DNS failure is a passing outage.
+        var isReachabilityFailure = causes.stream().anyMatch(cause -> cause instanceof UnknownHostException || cause instanceof ConnectException);
+        if (causes.stream().anyMatch(SSLException.class::isInstance) || (isReachabilityFailure && !hasConnected)) {
             return new IllegalStateException("Could not connect to Spacelift at %s, check the endpoint%s".formatted(graphqlUri, detail), e);
         }
         return new SpaceliftTransientException("The connection to Spacelift at %s failed, check the network%s".formatted(graphqlUri, detail), e);
