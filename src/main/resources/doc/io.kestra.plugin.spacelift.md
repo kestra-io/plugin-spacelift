@@ -1,16 +1,49 @@
-This is the Kestra plugin template. Use it as a starting point for building a new plugin.
+# How to use the Spacelift plugin
 
-## What this template ships
+This plugin lets Kestra list, manage, lock and run [Spacelift](https://spacelift.io/) stacks through the Spacelift GraphQL API, and start flows when a run needs attention. See the [Spacelift API documentation](https://docs.spacelift.io/integrations/api) for the underlying API.
 
-- `Example` is a sample `RunnableTask` that reverses an input string.
-- `Trigger` is a sample polling trigger that fires an execution at random.
+## Authentication
 
-## How to build your plugin
+Every task takes the connection properties below. The trigger takes the same ones except `oidcToken`, because `oidcToken()` needs a running execution, so a trigger authenticates with `apiKeySecret`.
 
-1. Rename the package `io.kestra.plugin.spacelift` to your own, for example `io.kestra.plugin.myservice`.
-2. Update `group`, `name`, `title`, and `description` in `src/main/resources/metadata/index.yaml`.
-3. Replace `src/main/resources/icons/plugin-icon.svg` with your service's icon.
-4. Replace the `Example` and `Trigger` classes with your real tasks and triggers.
-5. Replace this how-to with documentation for your plugin.
+- `endpoint` (required): URL of your account, for example `https://my-account.app.spacelift.io`.
+- `apiKeyId` (required): ID of a Spacelift API key.
+- `apiKeySecret` ([secret](https://kestra.io/docs/concepts/secret)): secret of that key.
+- `oidcToken` (secret): OIDC token used instead of the secret, see below.
 
-Run `./gradlew lintPluginDocs` before pushing to validate the plugin documentation.
+On a task, set exactly one of `apiKeySecret` or `oidcToken`. Setting both or neither fails the task with an explicit error. Store the values as [secrets](https://kestra.io/docs/concepts/secret) or set them once with [plugin defaults](https://kestra.io/docs/workflow-components/plugin-defaults).
+
+The plugin exchanges the secret for a short-lived session token on every run and renews it during long waits. The token is never stored or logged. A `401` means the key id or secret is wrong, a `403` means the key has no role on the space of the stack.
+
+### OIDC-based API keys
+
+With the Kestra OIDC issuer, no Spacelift secret is stored in Kestra:
+
+```yaml
+apiKeyId: "{{ secret('SPACELIFT_OIDC_KEY_ID') }}"
+oidcToken: "{{ oidcToken(audience='my-account.app.spacelift.io') }}"
+```
+
+In Spacelift, create an API key of type OIDC with the Kestra issuer URL, the same audience as in `oidcToken()` and a subject expression matching the whole Kestra subject, for example `^tenant:prod:namespace:team\.network:flow:.*$`. Give the key roles only on the spaces of the team that uses it. If the Spacelift account restricts allowed audiences, add the audience to the allowed audiences. If Spacelift rejects the token, check the issuer, the audience and the subject expression. The token is rendered again on every exchange. It requires the Kestra OIDC issuer (Enterprise 2.1 or later) and a Spacelift plan that supports OIDC-based API keys.
+
+## Tasks
+
+### Stacks (`io.kestra.plugin.spacelift.stacks`)
+
+- `List`: lists stacks. `filters` narrow the result on the Spacelift side: `repository` (written `owner/repo`, matched exactly), `name` (matched exactly), `labels`, `state`, `branch`, `space` (space IDs such as `root`), `projectRoot`, `commit`, `vendor`, `workerPool`, `administrative`, `locked`, `drifted`, `search` and raw `predicates`. Several values of one filter match any, different filters must all match. `limit` caps the count and `fetchType` is `FETCH`, `FETCH_ONE`, `STORE` or `NONE`. Each row has `id`, `name`, `state`, `repository` (as `owner/repository`, so it can feed the `repository` filter), `branch`, `projectRoot`, `labels`, `space`, `trackedCommit`, `isDrifted`, `blockingRunId`, `administrative` and `locked`.
+- `Get`: returns the same fields for one `stackId`.
+- `Create`: needs `name`, `repository` (written `owner/repository`, split at the last slash so GitLab subgroups work), `branch` and `provider` such as `GITHUB`. `vendor` picks the tool (Terraform when unset, `OPENTOFU` and so on, Pulumi, Kubernetes, Ansible and CloudFormation need their settings in `input.vendorConfig`) and `manageState` defaults to `true`. Other settings of the Spacelift `StackInput`, such as the settings of a Pulumi or Kubernetes stack, go in `input`. Do not set a VCS integration for a GitHub repository, Spacelift refuses it.
+- `Update`: needs `stackId`. Spacelift replaces the whole definition on update, so the task reads the current one and sends it back with your changes. The current vendor configuration is read and sent back too, because Spacelift would otherwise reset the stack to Terraform. A partial `input.vendorConfig`, such as only the `version`, is merged into it. The vendor cannot be changed after creation.
+- `Delete`: deletes a stack. `destroyResources: true` also destroys the resources it manages.
+- `Lock` and `Unlock`: lock a stack with an optional `note`, or release it.
+- `Run`: starts a `TRACKED` or `PROPOSED` run, optionally on a `commitSha`. With `wait: true` it polls every `pollFrequency` (at least 1 second), tolerates a few consecutive transient failures (rate limiting, server errors, timeouts), and returns once Spacelift reports the run as finished or on `UNCONFIRMED`. If the stack has autodeploy, `UNCONFIRMED` is not final and the wait goes on. After `maxDuration` (1 hour by default) the task fails and the run keeps running in Spacelift. The task `timeout` instead kills the task and cancels the run.
+
+### How a run state maps to the task state
+
+`Run` always returns `runId` and `state`. A `FAILED` run fails the task and keeps these outputs, so a flow can still read them. A `CANCELED`, `DISCARDED` or `STOPPED` run ends the task as a warning. Every other state is a success, including `UNCONFIRMED`. Use `allowFailure: true` on the task to keep the flow going after a failed run. If the execution is killed, the run is cancelled when queued, discarded when it waits for a confirmation and stopped when in progress. The cancel happens in the background and never blocks the kill.
+
+## Triggers
+
+- `Trigger` (`io.kestra.plugin.spacelift.stacks.Trigger`): polls the most recent runs of a `stackId` (`runType` `TRACKED` or `PROPOSED`) and starts one execution per run that is in one of `states`. The default states are the final ones, so it fires once per finished run. Add `UNCONFIRMED` to `states` to fire when a run waits for a decision. Outputs: `stackId`, `runId`, `state`, `title`, `branch`, `commit` and `triggeredBy`.
+
+The trigger keeps the delivered runs and their states in the namespace KV store, so a run fires once per watched state (a run that reaches `UNCONFIRMED` and later `FAILED` fires twice). The first poll only records the runs already in a watched state and fires nothing. When several runs match, one execution starts per poll, oldest first.

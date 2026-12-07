@@ -1,0 +1,8 @@
+group: io.kestra.plugin.spacelift.stacks
+name: "spacelift-stacks"
+title: "Spacelift Stacks"
+description: "Tasks and a trigger to list, manage, lock and run Spacelift stacks."
+body: "List stacks with server-side filters, create, update, lock and delete them, start tracked or proposed runs with an optional wait, and trigger a flow when a run reaches a state."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"

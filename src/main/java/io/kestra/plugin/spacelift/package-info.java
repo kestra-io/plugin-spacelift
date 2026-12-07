@@ -1,7 +1,7 @@
 @PluginSubGroup(
     title = "Spacelift",
-    description = "Spacelift plugin for Kestra",
-    categories = PluginSubGroup.PluginCategory.DATA
+    description = "Run and manage Spacelift stacks from Kestra flows.",
+    categories = PluginSubGroup.PluginCategory.INFRASTRUCTURE
 )
 package io.kestra.plugin.spacelift;
 
