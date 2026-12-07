@@ -1,10 +1,9 @@
-package io.kestra.plugin.spacelift.stacks;
+package io.kestra.plugin.spacelift;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
-import io.kestra.plugin.spacelift.AbstractSpaceliftTask;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -29,13 +28,13 @@ public abstract class AbstractStackTask extends AbstractSpaceliftTask {
         return renderStackId(runContext, stackId);
     }
 
-    static String renderStackId(RunContext runContext, Property<String> property) throws IllegalVariableEvaluationException {
+    public static String renderStackId(RunContext runContext, Property<String> property) throws IllegalVariableEvaluationException {
         return runContext.render(property).as(String.class)
             .filter(StringUtils::isNotBlank)
             .orElseThrow(() -> new IllegalArgumentException("stackId is required, copy it from the stack URL in Spacelift"));
     }
 
-    static IllegalStateException notFound(String stackId) {
+    public static IllegalStateException notFound(String stackId) {
         return new IllegalStateException("Stack '%s' was not found. Check the stack ID and that the API key can see its space".formatted(stackId));
     }
 }

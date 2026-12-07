@@ -1,6 +1,6 @@
 # How to use the Spacelift plugin
 
-This plugin lets Kestra list, manage, lock and run [Spacelift](https://spacelift.io/) stacks through the Spacelift GraphQL API, and start flows when a run needs attention. See the [Spacelift API documentation](https://docs.spacelift.io/integrations/api) for the underlying API.
+This plugin lets Kestra list, manage, lock and run [Spacelift](https://spacelift.io/) stacks, review, confirm, discard and retry their runs, and read run logs, through the Spacelift GraphQL API. It also starts flows when a run needs attention. See the [Spacelift API documentation](https://docs.spacelift.io/integrations/api) for the underlying API.
 
 ## Authentication
 
@@ -36,14 +36,26 @@ In Spacelift, create an API key of type OIDC with the Kestra issuer URL, the sam
 - `Update`: needs `stackId`. Spacelift replaces the whole definition on update, so the task reads the current one and sends it back with your changes. The current vendor configuration is read and sent back too, because Spacelift would otherwise reset the stack to Terraform. A partial `input.vendorConfig`, such as only the `version`, is merged into it. The vendor cannot be changed after creation.
 - `Delete`: deletes a stack. `destroyResources: true` also destroys the resources it manages.
 - `Lock` and `Unlock`: lock a stack with an optional `note`, or release it.
-- `Run`: starts a `TRACKED` or `PROPOSED` run, optionally on a `commitSha`. With `wait: true` it polls every `pollFrequency` (at least 1 second), tolerates a few consecutive transient failures (rate limiting, server errors, timeouts), and returns once Spacelift reports the run as finished or on `UNCONFIRMED`. If the stack has autodeploy, `UNCONFIRMED` is not final and the wait goes on. After `maxDuration` (1 hour by default) the task fails and the run keeps running in Spacelift. The task `timeout` instead kills the task and cancels the run.
+- `Run`: starts a `TRACKED` or `PROPOSED` run, optionally on a `commitSha`. With `wait: true` it polls every `pollFrequency` (at least 1 second), tolerates a few consecutive transient failures (rate limiting, server errors, timeouts), and returns once Spacelift reports the run as finished or on `UNCONFIRMED`. If the stack has autodeploy, `UNCONFIRMED` is not final and the wait goes on. After `maxDuration` (1 hour by default) the task fails and the run keeps running in Spacelift. The task `timeout` instead kills the task and cancels the run. With `fetchLogs` (default `true`) and `wait: true`, the logs of the run are stored in internal storage once the wait is over, also for a `FAILED` run, and returned as `logsUri`. A failure to fetch the logs is logged and does not fail the task.
+
+### Runs (`io.kestra.plugin.spacelift.runs`)
+
+Run tasks name the run they act on, there is no implicit latest run except in `Logs`.
+
+- `List`: lists the `TRACKED` (default) or `PROPOSED` runs of a `stackId`, newest first, following the `before` cursor of Spacelift. `states` filters after reading, `limit` caps the count and `fetchType` is `FETCH`, `FETCH_ONE`, `STORE` or `NONE`. Each row has `id`, `state`, `type`, `title`, `branch`, `commit`, `createdAt`, `triggeredBy`, `finished`, `canRetry`, `needsApproval`, `isMostRecent`, `driftDetection`, `addCount`, `changeCount`, `deleteCount` and `url`. The counts are absent until the run is planned.
+- `Get`: returns the same fields for one `runId`.
+- `Changes`: returns the add, change, delete, import and move counts of a run, and its `resources` with `address`, `previousAddress`, `action`, `result` and `moved`. Spacelift returns no resource type, read it from the address, for example `aws_s3_bucket` in `aws_s3_bucket.logs`. The full plan JSON cannot be downloaded through the API. To get it, add an `after_plan` hook to the stack that exports `terraform show -json` somewhere the flow can read.
+- `Confirm`: confirms a run, with an optional `note`. The run must be `UNCONFIRMED`, otherwise the task fails without sending anything. A confirmed run cannot be stopped, so the task never retries.
+- `Discard`: discards a run that has not started applying, with an optional `note`.
+- `Retry`: retries a run that Spacelift reports with `canRetry`, which creates a new run, and returns its `runId`. This is different from a Kestra task retry. It takes `wait`, `pollFrequency`, `maxDuration` and `fetchLogs` and behaves like `stacks.Run`, including cancelling the new run on kill.
+- `Logs`: stores the logs of a run in one `.log` file in internal storage, with a `=== PHASE ===` line before each phase, oldest first. `runId` defaults to the latest tracked run of the stack and `phases` to every phase that has logs. Outputs are `uri`, `runId`, `state`, `phases` and `lineCount`. Logs are never copied to the execution logs. A running run returns what is available without waiting. Phases past the Spacelift retention period are skipped with a warning.
 
 ### How a run state maps to the task state
 
-`Run` always returns `runId` and `state`. A `FAILED` run fails the task and keeps these outputs, so a flow can still read them. A `CANCELED`, `DISCARDED` or `STOPPED` run ends the task as a warning. Every other state is a success, including `UNCONFIRMED`. Use `allowFailure: true` on the task to keep the flow going after a failed run. If the execution is killed, the run is cancelled when queued, discarded when it waits for a confirmation and stopped when in progress. The cancel happens in the background and never blocks the kill.
+`stacks.Run` and `runs.Retry` always return `runId` and `state`. A `FAILED` run fails the task and keeps these outputs, so a flow can still read them. A `CANCELED`, `DISCARDED` or `STOPPED` run ends the task as a warning. Every other state is a success, including `UNCONFIRMED`. Use `allowFailure: true` on the task to keep the flow going after a failed run. If the execution is killed, the run is cancelled when queued, discarded when it waits for a confirmation and stopped when in progress. The cancel happens in the background and never blocks the kill.
 
 ## Triggers
 
-- `Trigger` (`io.kestra.plugin.spacelift.stacks.Trigger`): polls the most recent runs of a `stackId` (`runType` `TRACKED` or `PROPOSED`) and starts one execution per run that is in one of `states`. The default states are the final ones, so it fires once per finished run. Add `UNCONFIRMED` to `states` to fire when a run waits for a decision. Outputs: `stackId`, `runId`, `state`, `title`, `branch`, `commit` and `triggeredBy`.
+- `Trigger` (`io.kestra.plugin.spacelift.stacks.Trigger`): polls the most recent runs of a `stackId` (`runType` `TRACKED` or `PROPOSED`) and starts one execution per run that is in one of `states`. The default states are the final ones, so it fires once per finished run. Add `UNCONFIRMED` to `states` to fire when a run waits for a decision. `fetchLogs` (default `true`) stores the logs of the run that fired. Outputs: `stackId`, `runId`, `state`, `title`, `branch`, `commit`, `triggeredBy` and `logsUri`.
 
 The trigger keeps the delivered runs and their states in the namespace KV store, so a run fires once per watched state (a run that reaches `UNCONFIRMED` and later `FAILED` fires twice). The first poll only records the runs already in a watched state and fires nothing. When several runs match, one execution starts per poll, oldest first.

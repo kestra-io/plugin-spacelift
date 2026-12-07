@@ -39,12 +39,13 @@
 
 ## Why
 
-- Spacelift runs your infrastructure as code. This plugin lets a Kestra flow list the stacks that need attention, start or preview a run, lock a stack during maintenance, and react when a run fails or waits for a confirmation.
+- Spacelift runs your infrastructure as code. This plugin lets a Kestra flow list the stacks that need attention, start or preview a run, review and confirm or discard it, retry a failed one, read its logs, lock a stack during maintenance, and react when a run fails or waits for a confirmation.
 - Authentication uses a Spacelift API key, or an OIDC token from the Kestra issuer so that no Spacelift secret is stored in Kestra.
 
 ## What
 
 - `io.kestra.plugin.spacelift.stacks`: `List`, `Get`, `Create`, `Update`, `Delete`, `Lock`, `Unlock`, `Run` and the polling `Trigger`.
+- `io.kestra.plugin.spacelift.runs`: `List`, `Get`, `Changes`, `Confirm`, `Discard`, `Retry` and `Logs`. `stacks.Run`, `runs.Retry` and the trigger store the run logs in internal storage.
 - Every task takes `endpoint`, `apiKeyId` and exactly one of `apiKeySecret` or `oidcToken`. See [the how-to doc](src/main/resources/doc/io.kestra.plugin.spacelift.md) for authentication and for how a run state maps to the task state.
 
 ```yaml

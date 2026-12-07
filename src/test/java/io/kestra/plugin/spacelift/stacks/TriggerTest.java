@@ -10,6 +10,8 @@ import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.spacelift.SpaceliftWireMock;
+import io.kestra.plugin.spacelift.runs.RunState;
+import io.kestra.plugin.spacelift.runs.RunType;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +22,7 @@ import java.util.List;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @KestraTest
@@ -50,6 +53,7 @@ class TriggerTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .stackId(Property.ofValue("infra-prod"))
+            .fetchLogs(Property.ofValue(false))
             .interval(Duration.ofMinutes(1));
     }
 
@@ -75,6 +79,25 @@ class TriggerTest {
         assertThat(output.get("state"), is("FAILED"));
         assertThat(output.get("stackId"), is("infra-prod"));
         assertThat("the same run must not fire twice", third.isPresent(), is(false));
+    }
+
+    @Test
+    void addsTheLogsOfTheFiredRunToTheOutput(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubSequence("query StackRuns", "logs",
+            runs(run("R1", "FINISHED")),
+            runs(run("R2", "FAILED"), run("R1", "FINISHED"))
+        );
+        SpaceliftWireMock.stubRunLog("FAILED", "Error: module not found\\n");
+        var trigger = triggerBuilder(wm).fetchLogs(Property.ofValue(true)).build();
+        var ctx = TestsUtils.mockTrigger(runContextFactory, trigger);
+
+        trigger.evaluate(ctx.getKey(), ctx.getValue());
+        var fired = trigger.evaluate(ctx.getKey(), ctx.getValue());
+
+        var logsUri = fired.get().getTrigger().getVariables().get("logsUri");
+        assertThat(logsUri.toString(), startsWith("kestra://"));
+        assertThat(SpaceliftWireMock.lastRequest("query RunLogs").path("variables").path("run").asText(), is("R2"));
     }
 
     @Test
