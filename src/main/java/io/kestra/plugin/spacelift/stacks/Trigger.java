@@ -24,7 +24,6 @@ import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
@@ -159,9 +158,9 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var key = watermarkKey(context.getFlowId(), getId(), rStackId, rRunType);
         var delivered = readDelivered(kv, key);
 
-        var pageIds = runs.stream().map(RunNode::getId).collect(Collectors.toSet());
+        var pageIds = runs.stream().map(RunNode::id).collect(Collectors.toSet());
         var matching = runs.stream()
-            .filter(run -> rStates.isEmpty() ? run.isFinished() : RunState.of(run.getState()).filter(rStates::contains).isPresent())
+            .filter(run -> rStates.isEmpty() ? run.finished() : RunState.of(run.state()).filter(rStates::contains).isPresent())
             .toList();
 
         if (delivered == null) {
@@ -186,15 +185,15 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         delivered.add(entry(target));
         persistDelivered(kv, key, delivered);
 
-        runContext.logger().info("Run {} on stack {} reached state {}, starting an execution.", target.getId(), rStackId, target.getState());
+        runContext.logger().info("Run {} on stack {} reached state {}, starting an execution.", target.id(), rStackId, target.state());
         var output = Output.builder()
             .stackId(rStackId)
-            .runId(target.getId())
-            .state(target.getState())
-            .title(target.getTitle())
-            .branch(target.getBranch())
-            .commit(target.getCommit() == null ? null : target.getCommit().getHash())
-            .triggeredBy(target.getTriggeredBy())
+            .runId(target.id())
+            .state(target.state())
+            .title(target.title())
+            .branch(target.branch())
+            .commit(target.commit() == null ? null : target.commit().hash())
+            .triggeredBy(target.triggeredBy())
             .build();
         return Optional.of(TriggerService.generateExecution(this, conditionContext, context, output));
     }
@@ -206,7 +205,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     }
 
     private static String entry(RunNode run) {
-        return "%s:%s".formatted(run.getId(), run.getState());
+        return "%s:%s".formatted(run.id(), run.state());
     }
 
     // A failed read must not look like a first poll, which would drop the runs seen so far without firing them.
@@ -233,26 +232,12 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
     }
 
-    @Getter
-    @Setter
-    @NoArgsConstructor
     @JsonIgnoreProperties(ignoreUnknown = true)
-    static class RunNode {
-        private String id;
-        private String state;
-        private boolean finished;
-        private String title;
-        private String branch;
-        private CommitNode commit;
-        private String triggeredBy;
+    record RunNode(String id, String state, boolean finished, String title, String branch, CommitNode commit, String triggeredBy) {
     }
 
-    @Getter
-    @Setter
-    @NoArgsConstructor
     @JsonIgnoreProperties(ignoreUnknown = true)
-    static class CommitNode {
-        private String hash;
+    record CommitNode(String hash) {
     }
 
     @Builder

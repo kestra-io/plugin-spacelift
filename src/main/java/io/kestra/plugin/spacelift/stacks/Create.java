@@ -108,10 +108,10 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
         var rVendor = runContext.render(vendor).as(Vendor.class);
         if (rVendor.isPresent()) {
             var requiredFields = rVendor.get().requiredFields();
-            if (!requiredFields.isEmpty() && !rAdditionalInput.containsKey("vendorConfig")) {
+            if (!requiredFields.isEmpty() && !rAdditionalInput.containsKey(VENDOR_CONFIG)) {
                 throw new IllegalArgumentException("A %s stack needs %s in input.vendorConfig.%s, set them there".formatted(rVendor.get(), String.join(", ", requiredFields), rVendor.get().inputKey()));
             }
-            rInput.put("vendorConfig", Map.of(rVendor.get().inputKey(), rVendor.get().defaultConfig()));
+            rInput.put(VENDOR_CONFIG, Map.of(rVendor.get().inputKey(), rVendor.get().defaultConfig()));
         }
         rInput.putAll(rAdditionalInput);
 

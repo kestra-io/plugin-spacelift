@@ -113,14 +113,14 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
             put(rInput, "branch", runContext.render(branch).as(String.class).orElse(null));
             rInput.putAll(definition(runContext));
             var rAdditionalInput = additionalInput(runContext);
-            var currentVendorConfig = rInput.get("vendorConfig");
+            var currentVendorConfig = rInput.get(VENDOR_CONFIG);
             rInput.putAll(rAdditionalInput);
             // A partial vendorConfig, such as only the version, must not wipe the other vendor settings.
-            if (currentVendorConfig instanceof Map<?, ?> currentConfig && rAdditionalInput.get("vendorConfig") instanceof Map<?, ?> override) {
-                rInput.put("vendorConfig", deepMerge(currentConfig, override));
+            if (currentVendorConfig instanceof Map<?, ?> currentConfig && rAdditionalInput.get(VENDOR_CONFIG) instanceof Map<?, ?> override) {
+                rInput.put(VENDOR_CONFIG, deepMerge(currentConfig, override));
             }
             // Spacelift refuses a VCS integration ID for a GitHub repository.
-            if ("GITHUB".equals(rInput.get("provider"))) {
+            if (VcsProvider.GITHUB.name().equals(rInput.get("provider"))) {
                 rInput.remove("vcsIntegrationId");
             }
 
@@ -140,12 +140,12 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
             switch (field.getKey()) {
                 case "hooks" -> value.properties().forEach(hook -> putNode(result, hook.getKey(), hook.getValue()));
                 case "workerPool" -> putNode(result, "workerPool", value.path("id"));
-                case "vendorConfig" -> Vendor.fromTypename(value.path("__typename").asText(null)).ifPresent(vendor -> {
+                case VENDOR_CONFIG -> Vendor.fromTypename(value.path("__typename").asText(null)).ifPresent(vendor -> {
                     var config = new LinkedHashMap<String, Object>();
                     value.properties().stream()
                         .filter(entry -> !"__typename".equals(entry.getKey()))
                         .forEach(entry -> putNode(config, OPEN_TOFU_ALIAS.equals(entry.getKey()) ? "workflowTool" : entry.getKey(), entry.getValue()));
-                    result.put("vendorConfig", Map.of(vendor.inputKey(), config));
+                    result.put(VENDOR_CONFIG, Map.of(vendor.inputKey(), config));
                 });
                 case "vcsIntegration" -> putNode(result, "vcsIntegrationId", value.path("id"));
                 default -> putNode(result, field.getKey(), value);

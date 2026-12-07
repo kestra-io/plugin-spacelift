@@ -22,6 +22,8 @@ import java.util.Map;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
+    static final String VENDOR_CONFIG = "vendorConfig";
+
     @Schema(title = "VCS provider", description = "Version control provider of the repository, for example `GITHUB`.")
     @PluginProperty(group = "source")
     protected Property<VcsProvider> provider;
