@@ -22,6 +22,7 @@ import lombok.experimental.SuperBuilder;
 import org.slf4j.Logger;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,11 +41,12 @@ import java.util.concurrent.atomic.AtomicReference;
     description = """
         Starts a tracked run, which can deploy, or a proposed run, which only previews the changes. \
         With `wait` set to `true`, the task waits until the run reaches a final state or `UNCONFIRMED`, \
-        which is when a run needs a decision. A stack with autodeploy confirms by itself, so the wait goes on to the final state.
+        which is when a run needs a decision. A stack with autodeploy confirms by itself, so the wait goes on to the final state. \
+        If the run is still going after `maxDuration`, the task fails but the run keeps running in Spacelift.
 
         The task state follows the run: a `FAILED` run fails the task, a `CANCELED`, `DISCARDED` or `STOPPED` run ends it as a warning, \
         and every other state is a success. The outputs `runId` and `state` are returned in all cases, so a failure branch can still use them. \
-        If the execution is killed, the run is cancelled, discarded or stopped, depending on its state."""
+        If the execution is killed, or the task `timeout` is reached, the task is killed and the run is cancelled, discarded or stopped, depending on its state."""
 )
 @Plugin(
     examples = {
@@ -97,7 +99,7 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
     private static final String DISCARD_MUTATION = "mutation RunDiscard($stack: ID!, $run: ID, $note: String) { runDiscard(stack: $stack, run: $run, note: $note) { id } }";
     private static final String STOP_MUTATION = "mutation RunStop($stack: ID!, $run: ID!, $note: String) { runStop(stack: $stack, run: $run, note: $note) { id } }";
     private static final int MAX_CONSECUTIVE_FAILURES = 5;
-    private static final Duration MIN_POLL_INTERVAL = Duration.ofSeconds(1);
+    private static final Duration MIN_POLL_FREQUENCY = Duration.ofSeconds(1);
     private static final Duration KILL_TIMEOUT = Duration.ofSeconds(5);
 
     @Schema(
@@ -120,10 +122,21 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
     @PluginProperty(group = "execution")
     private Property<Boolean> wait = Property.ofValue(false);
 
-    @Schema(title = "Poll interval", description = "Delay between two reads of the run state while waiting. Defaults to 5 seconds, the minimum is 1 second.")
+    @Schema(title = "Poll frequency", description = "Delay between two reads of the run state while waiting. Defaults to 5 seconds, the minimum is 1 second.")
     @Builder.Default
     @PluginProperty(group = "execution")
-    private Property<Duration> pollInterval = Property.ofValue(Duration.ofSeconds(5));
+    private Property<Duration> pollFrequency = Property.ofValue(Duration.ofSeconds(5));
+
+    @Schema(
+        title = "Maximum wait duration",
+        description = """
+            How long to wait for the run before failing the task. Defaults to 1 hour. \
+            The run is not cancelled when this is exceeded and keeps running in Spacelift. \
+            To also cancel the run, use the task `timeout` instead."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "execution")
+    private Property<Duration> maxDuration = Property.ofValue(Duration.ofHours(1));
 
     @Getter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
@@ -146,10 +159,14 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
         var rRunType = runContext.render(runType).as(RunType.class).orElse(RunType.TRACKED);
         var rCommitSha = runContext.render(commitSha).as(String.class).orElse(null);
         var rWait = runContext.render(wait).as(Boolean.class).orElse(false);
-        var rPollInterval = runContext.render(pollInterval).as(Duration.class).orElse(Duration.ofSeconds(5));
+        var rPollFrequency = runContext.render(pollFrequency).as(Duration.class).orElse(Duration.ofSeconds(5));
+        var rMaxDuration = runContext.render(maxDuration).as(Duration.class).orElse(Duration.ofHours(1));
         var logger = runContext.logger();
-        if (rPollInterval.compareTo(MIN_POLL_INTERVAL) < 0) {
-            throw new IllegalArgumentException("pollInterval must be at least 1 second to stay within the Spacelift rate limits, got %s".formatted(rPollInterval));
+        if (rPollFrequency.compareTo(MIN_POLL_FREQUENCY) < 0) {
+            throw new IllegalArgumentException("pollFrequency must be at least 1 second to stay within the Spacelift rate limits, got %s".formatted(rPollFrequency));
+        }
+        if (isKilled.get()) {
+            return Output.builder().build();
         }
 
         try (var client = client(runContext)) {
@@ -168,19 +185,21 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
             if (isKilled.get()) {
                 startCancel();
             }
-            logger.info("Started a {} run {} on stack {}. View it in Spacelift: {}", rRunType, runId, rStackId, AbstractStackTask.url(runContext, endpoint, "%s/run/%s".formatted(rStackId, runId)));
+            var runUrl = client.runUrl(rStackId, runId);
+            logger.info("Started a {} run {} on stack {}. View it in Spacelift: {}", rRunType, runId, rStackId, runUrl);
 
             if (!rWait) {
                 return Output.builder().runId(runId).build();
             }
 
-            var state = waitForRun(runContext, client, rStackId, runId, rPollInterval, logger);
+            var state = waitForRun(client, rStackId, runId, rPollFrequency, rMaxDuration, runUrl, logger);
             logger.info("Stopped waiting for run {}, its state is {}.", runId, state);
             return Output.builder().runId(runId).state(state).build();
         }
     }
 
-    private String waitForRun(RunContext runContext, SpaceliftClient client, String rStackId, String runId, Duration pollInterval, Logger logger) throws Exception {
+    private String waitForRun(SpaceliftClient client, String rStackId, String runId, Duration pollFrequency, Duration maxDuration, String runUrl, Logger logger) throws Exception {
+        var deadline = Instant.now().plus(maxDuration);
         var failures = 0;
         while (!isKilled.get()) {
             JsonNode stack;
@@ -192,7 +211,8 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
                     throw e;
                 }
                 logger.warn("Could not read the state of run {} (attempt {} of {}), retrying: {}", runId, failures, MAX_CONSECUTIVE_FAILURES, e.getMessage());
-                Thread.sleep(pollInterval);
+                failIfPastDeadline(deadline, runId, maxDuration, runUrl);
+                Thread.sleep(pollFrequency);
                 continue;
             }
 
@@ -210,9 +230,16 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
             if (run.path("finished").asBoolean(false) || (isUnconfirmed && !stack.path("autodeploy").asBoolean(false))) {
                 return state;
             }
-            Thread.sleep(pollInterval);
+            failIfPastDeadline(deadline, runId, maxDuration, runUrl);
+            Thread.sleep(pollFrequency);
         }
         return lastState.get();
+    }
+
+    private void failIfPastDeadline(Instant deadline, String runId, Duration maxDuration, String runUrl) {
+        if (Instant.now().isAfter(deadline)) {
+            throw new IllegalStateException("Run %s is still %s after %s. It keeps running in Spacelift: %s".formatted(runId, lastState.get(), maxDuration, runUrl));
+        }
     }
 
     // Cancel for a run that has not started, discard for one waiting to be applied, stop for one in progress.
@@ -220,10 +247,10 @@ public class Run extends AbstractStackTask implements RunnableTask<Run.Output> {
         if (state == null) {
             return List.of(CANCEL_MUTATION, DISCARD_MUTATION, STOP_MUTATION);
         }
-        return switch (state) {
-            case "FINISHED", "FAILED", "CANCELED", "DISCARDED", "STOPPED", "SKIPPED" -> List.of();
-            case "QUEUED", "PENDING", "PENDING_REVIEW", "READY" -> List.of(CANCEL_MUTATION, DISCARD_MUTATION, STOP_MUTATION);
-            case "UNCONFIRMED" -> List.of(DISCARD_MUTATION, CANCEL_MUTATION, STOP_MUTATION);
+        return switch (RunState.of(state).orElse(RunState.UNKNOWN)) {
+            case FINISHED, FAILED, CANCELED, DISCARDED, STOPPED, SKIPPED -> List.of();
+            case QUEUED, PENDING, PENDING_REVIEW, READY -> List.of(CANCEL_MUTATION, DISCARD_MUTATION, STOP_MUTATION);
+            case UNCONFIRMED -> List.of(DISCARD_MUTATION, CANCEL_MUTATION, STOP_MUTATION);
             default -> List.of(STOP_MUTATION, DISCARD_MUTATION, CANCEL_MUTATION);
         };
     }

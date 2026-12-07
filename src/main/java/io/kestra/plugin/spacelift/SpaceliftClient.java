@@ -13,18 +13,18 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import org.apache.commons.lang3.StringUtils;
 
-import javax.net.ssl.SSLException;
-
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
-import java.net.UnknownHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Optional;
+import javax.net.ssl.SSLException;
 
 public final class SpaceliftClient implements Closeable {
     private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
@@ -41,6 +41,7 @@ public final class SpaceliftClient implements Closeable {
     private final RunContext runContext;
     private final SpaceliftConnectionInterface connection;
     private final HttpClient httpClient;
+    private final String baseUrl;
     private final URI graphqlUri;
     private final String apiKeyId;
     private final Duration readIdleTimeout;
@@ -49,11 +50,12 @@ public final class SpaceliftClient implements Closeable {
     private String jwt;
     private Instant jwtValidUntil = Instant.EPOCH;
 
-    private SpaceliftClient(RunContext runContext, SpaceliftConnectionInterface connection, HttpClient httpClient, URI graphqlUri, String apiKeyId, Duration readIdleTimeout) {
+    private SpaceliftClient(RunContext runContext, SpaceliftConnectionInterface connection, HttpClient httpClient, String baseUrl, String apiKeyId, Duration readIdleTimeout) {
         this.runContext = runContext;
         this.connection = connection;
         this.httpClient = httpClient;
-        this.graphqlUri = graphqlUri;
+        this.baseUrl = baseUrl;
+        this.graphqlUri = URI.create("%s/graphql".formatted(baseUrl));
         this.apiKeyId = apiKeyId;
         this.readIdleTimeout = readIdleTimeout;
     }
@@ -80,7 +82,15 @@ public final class SpaceliftClient implements Closeable {
                 .build())
             .build();
 
-        return new SpaceliftClient(runContext, connection, httpClient, URI.create("%s/graphql".formatted(StringUtils.removeEnd(rEndpoint.trim(), "/"))), rApiKeyId, readIdleTimeout);
+        return new SpaceliftClient(runContext, connection, httpClient, StringUtils.removeEnd(rEndpoint.trim(), "/"), rApiKeyId, readIdleTimeout);
+    }
+
+    public String stackUrl(String stackId) {
+        return "%s/stack/%s".formatted(baseUrl, stackId);
+    }
+
+    public String runUrl(String stackId, String runId) {
+        return "%s/run/%s".formatted(stackUrl(stackId), runId);
     }
 
     // Returns the data node, throws IllegalStateException on an error status, a GraphQL error or an empty body.
@@ -132,8 +142,8 @@ public final class SpaceliftClient implements Closeable {
     }
 
     private String resolveSecret() throws Exception {
-        var rSecret = runContext.render(connection.getApiKeySecret()).as(String.class).filter(StringUtils::isNotBlank);
-        var rOidc = runContext.render(connection.getOidcToken()).as(String.class).filter(StringUtils::isNotBlank);
+        var rSecret = renderSecret(connection.getApiKeySecret());
+        var rOidc = renderSecret(connection.getOidcToken());
 
         if (rSecret.isPresent() && rOidc.isPresent()) {
             throw new IllegalArgumentException("Set only one of apiKeySecret or oidcToken, not both");
@@ -141,6 +151,11 @@ public final class SpaceliftClient implements Closeable {
         isOidc = rOidc.isPresent();
         return rSecret.or(() -> rOidc)
             .orElseThrow(() -> new IllegalArgumentException("No credentials are set, set apiKeySecret (or oidcToken on a task) to authenticate with Spacelift"));
+    }
+
+    // Property caches its rendered value, which would freeze an expiring OIDC token for the whole task.
+    private Optional<String> renderSecret(Property<String> secret) throws Exception {
+        return secret == null ? Optional.empty() : runContext.render(secret).skipCache().as(String.class).filter(StringUtils::isNotBlank);
     }
 
     private String credentialsHint() {
@@ -223,7 +238,7 @@ public final class SpaceliftClient implements Closeable {
                 : "Spacelift rejected the session token. Check that the API key still exists and is not revoked";
             case 403 -> "The API key is not allowed to do this. Grant it a role on the space of the stack";
             case 404 -> "Nothing answers at the endpoint. Check that endpoint is your account URL such as https://my-account.app.spacelift.io";
-            case 429 -> "Spacelift rate limited the request. Retry later or use a longer pollInterval";
+            case 429 -> "Spacelift rate limited the request. Retry later";
             default -> status >= 500
                 ? "Spacelift had an internal error. Retry later"
                 : "Spacelift rejected the request%s".formatted(bodyExcerpt(e));

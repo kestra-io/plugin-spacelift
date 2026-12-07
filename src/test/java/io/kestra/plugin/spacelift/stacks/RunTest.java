@@ -14,18 +14,18 @@ import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.findAll;
-import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -51,7 +51,7 @@ class RunTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .stackId(Property.ofValue("infra-prod"))
-            .pollInterval(Property.ofValue(Duration.ofSeconds(1)));
+            .pollFrequency(Property.ofValue(Duration.ofSeconds(1)));
     }
 
     private static String state(String state, boolean autodeploy) {
@@ -279,24 +279,38 @@ class RunTest {
     }
 
     @Test
-    void rejectsAPollIntervalUnderOneSecond(WireMockRuntimeInfo wm) {
+    void rejectsAPollFrequencyUnderOneSecond(WireMockRuntimeInfo wm) {
         var error = assertThrows(IllegalArgumentException.class,
-            () -> builder(wm).wait(Property.ofValue(true)).pollInterval(Property.ofValue(Duration.ofMillis(100))).build().run(runContextFactory.of()));
+            () -> builder(wm).wait(Property.ofValue(true)).pollFrequency(Property.ofValue(Duration.ofMillis(100))).build().run(runContextFactory.of()));
 
         assertThat(error.getMessage(), containsString("at least 1 second"));
     }
 
     @Test
-    void cancelsTheRunWhenKillArrivesBeforeItIsRegistered(WireMockRuntimeInfo wm) throws Exception {
+    void failsAfterMaxDurationAndLeavesTheRunRunning(WireMockRuntimeInfo wm) throws Exception {
         SpaceliftWireMock.stubSession();
         SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
-        SpaceliftWireMock.stubOperation("runCancel", """
-            {"data":{"runCancel":{"id":"01RUN"}}}""");
+        SpaceliftWireMock.stubOperation("query RunState", state("PLANNING", false));
+
+        var error = assertThrows(IllegalStateException.class,
+            () -> builder(wm).wait(Property.ofValue(true)).maxDuration(Property.ofValue(Duration.ofMillis(500))).build().run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("Run 01RUN is still PLANNING after PT0.5S"));
+        assertThat(error.getMessage(), containsString("/stack/infra-prod/run/01RUN"));
+        assertThat(SpaceliftWireMock.requests("runCancel").isEmpty(), is(true));
+        assertThat(SpaceliftWireMock.requests("runStop").isEmpty(), is(true));
+    }
+
+    @Test
+    void doesNotStartARunWhenTheTaskWasAlreadyKilled(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("runTrigger", TRIGGERED);
         var task = builder(wm).build();
 
         task.kill();
-        task.run(runContextFactory.of());
+        var output = task.run(runContextFactory.of());
 
-        assertThat(SpaceliftWireMock.awaitRequests("runCancel", 1).size(), is(1));
+        assertThat(output.getRunId(), is(nullValue()));
+        assertThat(SpaceliftWireMock.requests("runTrigger").isEmpty(), is(true));
     }
 }

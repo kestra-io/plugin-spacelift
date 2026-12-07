@@ -39,6 +39,10 @@ class TriggerTest {
     }
 
     private Trigger trigger(WireMockRuntimeInfo wm) {
+        return triggerBuilder(wm).build();
+    }
+
+    private Trigger.TriggerBuilder<?, ?> triggerBuilder(WireMockRuntimeInfo wm) {
         return Trigger.builder()
             .id(IdUtils.create())
             .type(Trigger.class.getName())
@@ -46,8 +50,7 @@ class TriggerTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .stackId(Property.ofValue("infra-prod"))
-            .interval(Duration.ofMinutes(1))
-            .build();
+            .interval(Duration.ofMinutes(1));
     }
 
     @Test
@@ -83,7 +86,7 @@ class TriggerTest {
             runs(run("R2", "UNCONFIRMED"), run("R1", "FINISHED")),
             runs(run("R2", "FINISHED"), run("R1", "FINISHED"))
         );
-        var trigger = trigger(wm);
+        var trigger = triggerBuilder(wm).states(Property.ofValue(List.of(RunState.UNCONFIRMED, RunState.FINISHED))).build();
         var ctx = TestsUtils.mockTrigger(runContextFactory, trigger);
 
         trigger.evaluate(ctx.getKey(), ctx.getValue());
@@ -92,9 +95,28 @@ class TriggerTest {
         var finished = trigger.evaluate(ctx.getKey(), ctx.getValue());
 
         assertThat("PLANNING is not a watched state", planning.isPresent(), is(false));
-        assertThat("UNCONFIRMED is watched by default", unconfirmed.isPresent(), is(true));
+        assertThat("UNCONFIRMED is listed in states", unconfirmed.isPresent(), is(true));
         assertThat("each watched state of a run fires once", finished.isPresent(), is(true));
         assertThat(finished.get().getTrigger().getVariables().get("state"), is("FINISHED"));
+    }
+
+    @Test
+    void ignoresUnconfirmedRunsByDefault(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubSequence("query StackRuns", "default-states",
+            runs(run("R1", "FINISHED")),
+            runs(run("R2", "UNCONFIRMED"), run("R1", "FINISHED")),
+            runs(run("R2", "FINISHED"), run("R1", "FINISHED"))
+        );
+        var trigger = trigger(wm);
+        var ctx = TestsUtils.mockTrigger(runContextFactory, trigger);
+
+        trigger.evaluate(ctx.getKey(), ctx.getValue());
+        var unconfirmed = trigger.evaluate(ctx.getKey(), ctx.getValue());
+        var finished = trigger.evaluate(ctx.getKey(), ctx.getValue());
+
+        assertThat(unconfirmed.isPresent(), is(false));
+        assertThat(finished.isPresent(), is(true));
     }
 
     @Test

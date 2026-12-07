@@ -20,9 +20,6 @@ public class StackSummary implements Output {
     @Schema(title = "Stack name", description = "Display name of the stack.")
     private final String name;
 
-    @Schema(title = "Namespace", description = "Owner of the repository, such as the GitHub organization.")
-    private final String namespace;
-
     @Schema(title = "Administrative", description = "Whether the stack can manage other stacks and Spacelift resources.")
     private final Boolean administrative;
 
@@ -32,7 +29,7 @@ public class StackSummary implements Output {
     @Schema(title = "Stack state", description = "State of the latest run, for example `FINISHED`, `FAILED` or `UNCONFIRMED`.")
     private final String state;
 
-    @Schema(title = "Repository", description = "Name of the source repository.")
+    @Schema(title = "Repository", description = "Source repository as `owner/repository`, the format the `repository` filter of the List task takes.")
     private final String repository;
 
     @Schema(title = "Branch", description = "Tracked branch of the repository.")
@@ -56,6 +53,12 @@ public class StackSummary implements Output {
     @Schema(title = "Blocking run ID", description = "ID of the run blocking the stack queue. Absent when no run blocks it.")
     private final String blockingRunId;
 
+    private static String repository(JsonNode stack) {
+        var name = stack.path("repository").asText(null);
+        var owner = stack.path("namespace").asText(null);
+        return name == null || owner == null || owner.isEmpty() ? name : "%s/%s".formatted(owner, name);
+    }
+
     static StackSummary from(JsonNode stack) {
         var labels = new ArrayList<String>();
         stack.path("labels").forEach(label -> labels.add(label.asText()));
@@ -63,11 +66,10 @@ public class StackSummary implements Output {
         return StackSummary.builder()
             .id(stack.path("id").asText(null))
             .name(stack.path("name").asText(null))
-            .namespace(stack.path("namespace").asText(null))
             .administrative(stack.hasNonNull("administrative") ? stack.get("administrative").asBoolean() : null)
             .locked(stack.hasNonNull("lockedAt") || stack.hasNonNull("lockedBy"))
             .state(stack.path("state").asText(null))
-            .repository(stack.path("repository").asText(null))
+            .repository(repository(stack))
             .branch(stack.path("branch").asText(null))
             .projectRoot(stack.path("projectRoot").asText(null))
             .labels(labels)

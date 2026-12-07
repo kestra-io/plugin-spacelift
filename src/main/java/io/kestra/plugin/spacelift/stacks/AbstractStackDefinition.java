@@ -22,13 +22,6 @@ import java.util.Map;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
-    @Schema(
-        title = "Repository owner",
-        description = "Owner of the repository, such as the GitHub user or organization. `repository` then holds the repository name only."
-    )
-    @PluginProperty(group = "source")
-    protected Property<String> namespace;
-
     @Schema(title = "VCS provider", description = "Version control provider of the repository, for example `GITHUB`.")
     @PluginProperty(group = "source")
     protected Property<VcsProvider> provider;
@@ -80,7 +73,6 @@ public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
 
     protected Map<String, Object> definition(RunContext runContext) throws IllegalVariableEvaluationException {
         var result = new LinkedHashMap<String, Object>();
-        put(result, "namespace", runContext.render(namespace).as(String.class).orElse(null));
         put(result, "provider", runContext.render(provider).as(VcsProvider.class).map(Enum::name).orElse(null));
         put(result, "projectRoot", runContext.render(projectRoot).as(String.class).orElse(null));
         put(result, "space", runContext.render(space).as(String.class).orElse(null));
@@ -97,6 +89,16 @@ public abstract class AbstractStackDefinition extends AbstractSpaceliftTask {
 
     protected Map<String, Object> additionalInput(RunContext runContext) throws IllegalVariableEvaluationException {
         return runContext.render(input).asMap(String.class, Object.class);
+    }
+
+    // Spacelift keeps the owner and the repository name apart, the last slash splits them so that GitLab subgroups work.
+    protected static void putRepository(Map<String, Object> target, String repository) {
+        var slash = repository.lastIndexOf('/');
+        if (slash <= 0 || slash == repository.length() - 1) {
+            throw new IllegalArgumentException("repository must be written owner/repository, such as my-org/infrastructure, got '%s'".formatted(repository));
+        }
+        target.put("namespace", repository.substring(0, slash));
+        target.put("repository", repository.substring(slash + 1));
     }
 
     protected static void put(Map<String, Object> target, String key, Object value) {

@@ -35,12 +35,6 @@ public abstract class AbstractStackTask extends AbstractSpaceliftTask {
             .orElseThrow(() -> new IllegalArgumentException("stackId is required, copy it from the stack URL in Spacelift"));
     }
 
-    // The endpoint may or may not end with a slash.
-    static String url(RunContext runContext, Property<String> endpoint, String path) throws IllegalVariableEvaluationException {
-        var base = StringUtils.removeEnd(runContext.render(endpoint).as(String.class).orElse("").trim(), "/");
-        return "%s/stack/%s".formatted(base, path);
-    }
-
     static IllegalStateException notFound(String stackId) {
         return new IllegalStateException("Stack '%s' was not found. Check the stack ID and that the API key can see its space".formatted(stackId));
     }

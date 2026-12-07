@@ -49,8 +49,9 @@ import java.util.stream.Collectors;
     title = "Trigger a flow when a Spacelift run reaches a state",
     description = """
         Polls the most recent runs of a stack and starts one execution per run that is in one of the configured `states`. \
-        By default these are the final states and `UNCONFIRMED`, which is when a run waits for a decision. \
-        A run fires once per configured state, so a run that reaches `UNCONFIRMED` and later `FAILED` fires twice. \
+        By default these are the final states, so the trigger fires once per finished run. \
+        List `UNCONFIRMED` in `states` to also fire when a run waits for a decision. \
+        A run fires once per configured state, so a run that reaches `UNCONFIRMED` and later `FAILED` fires twice when both are listed. \
         The first poll fires nothing and only records the runs already in a configured state, so that old runs do not flood the flow. \
         If several runs match, one execution starts per poll, oldest first. \
         The delivered runs are kept in the namespace KV store.
@@ -100,7 +101,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @PluginProperty(group = "connection")
     private Property<String> endpoint;
 
-    @Schema(title = API_KEY_ID_TITLE, description = API_KEY_ID_DESCRIPTION)
+    @Schema(title = API_KEY_ID_TITLE, description = "ID of the Spacelift API key.")
     @NotNull
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
@@ -125,7 +126,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(
         title = "Run states",
         description = """
-            States that fire the trigger. Defaults to every final state, as reported by Spacelift, plus `UNCONFIRMED`."""
+            States that fire the trigger. Defaults to every final state, as reported by Spacelift. \
+            `UNCONFIRMED` fires only when listed here."""
     )
     @PluginProperty(group = "processing")
     private Property<List<RunState>> states;
@@ -141,7 +143,6 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         var rStackId = AbstractStackTask.renderStackId(runContext, stackId);
         var rRunType = runContext.render(runType).as(RunType.class).orElse(RunType.TRACKED);
         var rStates = runContext.render(states).asList(RunState.class);
-        var wanted = rStates.stream().map(Enum::name).collect(Collectors.toSet());
 
         List<RunNode> runs;
         try (var client = client(runContext)) {
@@ -160,7 +161,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
         var pageIds = runs.stream().map(RunNode::getId).collect(Collectors.toSet());
         var matching = runs.stream()
-            .filter(run -> rStates.isEmpty() ? (run.isFinished() || "UNCONFIRMED".equals(run.getState())) : wanted.contains(run.getState()))
+            .filter(run -> rStates.isEmpty() ? run.isFinished() : RunState.of(run.getState()).filter(rStates::contains).isPresent())
             .toList();
 
         if (delivered == null) {

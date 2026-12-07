@@ -40,8 +40,7 @@ class CreateTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .name(Property.ofValue("Network"))
-            .namespace(Property.ofValue("my-org"))
-            .repository(Property.ofValue("infrastructure"))
+            .repository(Property.ofValue("my-org/infrastructure"))
             .provider(Property.ofValue(VcsProvider.GITHUB))
             .vendor(Property.ofValue(Vendor.OPENTOFU))
             .branch(Property.ofValue("main"))
@@ -75,8 +74,7 @@ class CreateTest {
             .apiKeyId(Property.ofValue("key-id"))
             .apiKeySecret(Property.ofValue("secret"))
             .name(Property.ofValue("Network"))
-            .namespace(Property.ofValue("my-org"))
-            .repository(Property.ofValue("infrastructure"))
+            .repository(Property.ofValue("my-org/infrastructure"))
             .provider(Property.ofValue(VcsProvider.GITHUB))
             .branch(Property.ofValue("main"));
     }
@@ -118,11 +116,29 @@ class CreateTest {
     }
 
     @Test
-    void requiresTheNamespaceAndTheProvider(WireMockRuntimeInfo wm) {
-        var noNamespace = assertThrows(IllegalArgumentException.class, () -> builder(wm).namespace(null).build().run(runContextFactory.of()));
+    void requiresTheProvider(WireMockRuntimeInfo wm) {
         var noProvider = assertThrows(IllegalArgumentException.class, () -> builder(wm).provider(null).build().run(runContextFactory.of()));
 
-        assertThat(noNamespace.getMessage(), containsString("namespace is required"));
         assertThat(noProvider.getMessage(), containsString("provider is required"));
+    }
+
+    @Test
+    void splitsTheRepositoryAtTheLastSlash(WireMockRuntimeInfo wm) throws Exception {
+        SpaceliftWireMock.stubSession();
+        SpaceliftWireMock.stubOperation("stackCreate", """
+            {"data":{"stackCreate":STACK}}""".replace("STACK", STACK));
+
+        builder(wm).repository(Property.ofValue("group/subgroup/infrastructure")).build().run(runContextFactory.of());
+
+        var input = SpaceliftWireMock.lastRequest("stackCreate").path("variables").path("input");
+        assertThat(input.path("namespace").asText(), is("group/subgroup"));
+        assertThat(input.path("repository").asText(), is("infrastructure"));
+    }
+
+    @Test
+    void rejectsARepositoryWithoutAnOwner(WireMockRuntimeInfo wm) {
+        var error = assertThrows(IllegalArgumentException.class, () -> builder(wm).repository(Property.ofValue("infrastructure")).build().run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("owner/repository"));
     }
 }

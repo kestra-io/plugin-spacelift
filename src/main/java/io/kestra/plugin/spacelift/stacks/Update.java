@@ -89,7 +89,7 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
     @PluginProperty(group = "main")
     private Property<String> name;
 
-    @Schema(title = "Repository", description = "Name of the source repository.")
+    @Schema(title = "Repository", description = "Source repository as `owner/repository`, such as `my-org/infrastructure`.")
     @PluginProperty(group = "source")
     private Property<String> repository;
 
@@ -109,10 +109,16 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
 
             var rInput = currentDefinition(current);
             put(rInput, "name", runContext.render(name).as(String.class).orElse(null));
-            put(rInput, "repository", runContext.render(repository).as(String.class).orElse(null));
+            runContext.render(repository).as(String.class).ifPresent(value -> putRepository(rInput, value));
             put(rInput, "branch", runContext.render(branch).as(String.class).orElse(null));
             rInput.putAll(definition(runContext));
-            rInput.putAll(additionalInput(runContext));
+            var rAdditionalInput = additionalInput(runContext);
+            var currentVendorConfig = rInput.get("vendorConfig");
+            rInput.putAll(rAdditionalInput);
+            // A partial vendorConfig, such as only the version, must not wipe the other vendor settings.
+            if (currentVendorConfig instanceof Map<?, ?> currentConfig && rAdditionalInput.get("vendorConfig") instanceof Map<?, ?> override) {
+                rInput.put("vendorConfig", deepMerge(currentConfig, override));
+            }
             // Spacelift refuses a VCS integration ID for a GitHub repository.
             if ("GITHUB".equals(rInput.get("provider"))) {
                 rInput.remove("vcsIntegrationId");
@@ -122,7 +128,7 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
             if (stack.isMissingNode() || stack.isNull()) {
                 throw new IllegalStateException("Spacelift did not return the updated stack, check in Spacelift before retrying");
             }
-            runContext.logger().info("Updated stack {}. View it in Spacelift: {}", rStackId, AbstractStackTask.url(runContext, endpoint, rStackId));
+            runContext.logger().info("Updated stack {}. View it in Spacelift: {}", rStackId, client.stackUrl(rStackId));
             return StackSummary.from(stack);
         }
     }
@@ -144,6 +150,16 @@ public class Update extends AbstractStackDefinition implements RunnableTask<Stac
                 case "vcsIntegration" -> putNode(result, "vcsIntegrationId", value.path("id"));
                 default -> putNode(result, field.getKey(), value);
             }
+        });
+        return result;
+    }
+
+    private static Map<String, Object> deepMerge(Map<?, ?> base, Map<?, ?> override) {
+        var result = new LinkedHashMap<String, Object>();
+        base.forEach((key, value) -> result.put(String.valueOf(key), value));
+        override.forEach((key, value) -> {
+            var existing = result.get(String.valueOf(key));
+            result.put(String.valueOf(key), existing instanceof Map<?, ?> existingMap && value instanceof Map<?, ?> valueMap ? deepMerge(existingMap, valueMap) : value);
         });
         return result;
     }

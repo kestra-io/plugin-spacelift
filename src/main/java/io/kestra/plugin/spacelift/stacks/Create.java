@@ -7,7 +7,6 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.swagger.v3.oas.annotations.media.Schema;
-import org.apache.commons.lang3.StringUtils;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -28,7 +27,7 @@ import java.util.Map;
     title = "Create a Spacelift stack",
     description = """
         Creates a stack from a repository and a branch and returns it. \
-        For a GitHub repository, set `namespace` to the owner, `repository` to the repository name and `provider` to `GITHUB`. \
+        Set `repository` to `owner/repository`, such as `my-org/infrastructure`, and `provider` to the VCS provider such as `GITHUB`. \
         Without `vendor`, Spacelift creates a Terraform stack. Settings without a dedicated property, such as the settings of a vendor, go in `input`."""
 )
 @Plugin(
@@ -47,8 +46,7 @@ import java.util.Map;
                     apiKeyId: "{{ secret('SPACELIFT_API_KEY_ID') }}"
                     apiKeySecret: "{{ secret('SPACELIFT_API_KEY_SECRET') }}"
                     name: network-staging
-                    namespace: my-org
-                    repository: infrastructure
+                    repository: my-org/infrastructure
                     provider: GITHUB
                     vendor: OPENTOFU
                     branch: main
@@ -70,7 +68,7 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
     @PluginProperty(group = "main")
     private Property<String> name;
 
-    @Schema(title = "Repository", description = "Name of the source repository.")
+    @Schema(title = "Repository", description = "Source repository as `owner/repository`. Everything before the last slash is the owner, so GitLab subgroups such as `group/subgroup/repository` work.")
     @NotNull
     @PluginProperty(group = "source")
     private Property<String> repository;
@@ -98,15 +96,12 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
 
     @Override
     public StackSummary run(RunContext runContext) throws Exception {
-        if (runContext.render(namespace).as(String.class).filter(StringUtils::isNotBlank).isEmpty()) {
-            throw new IllegalArgumentException("namespace is required, set it to the owner of the repository such as your GitHub organization");
-        }
         if (runContext.render(provider).as(VcsProvider.class).isEmpty()) {
             throw new IllegalArgumentException("provider is required, set it to the VCS provider of the repository such as GITHUB");
         }
         var rInput = new LinkedHashMap<String, Object>();
         put(rInput, "name", runContext.render(name).as(String.class).orElseThrow(() -> new IllegalArgumentException("name is required")));
-        put(rInput, "repository", runContext.render(repository).as(String.class).orElseThrow(() -> new IllegalArgumentException("repository is required")));
+        putRepository(rInput, runContext.render(repository).as(String.class).orElseThrow(() -> new IllegalArgumentException("repository is required")));
         put(rInput, "branch", runContext.render(branch).as(String.class).orElseThrow(() -> new IllegalArgumentException("branch is required")));
         rInput.putAll(definition(runContext));
         var rAdditionalInput = additionalInput(runContext);
@@ -131,7 +126,7 @@ public class Create extends AbstractStackDefinition implements RunnableTask<Stac
                 throw new IllegalStateException("Spacelift did not return the created stack, check in Spacelift that it exists before retrying");
             }
             var created = StackSummary.from(stack);
-            runContext.logger().info("Created stack {}. View it in Spacelift: {}", created.getId(), AbstractStackTask.url(runContext, endpoint, created.getId()));
+            runContext.logger().info("Created stack {}. View it in Spacelift: {}", created.getId(), client.stackUrl(created.getId()));
             return created;
         }
     }

@@ -76,6 +76,33 @@ class SpaceliftClientTest {
     }
 
     @Test
+    void rendersTheOidcTokenAgainOnEveryExchange(WireMockRuntimeInfo wm) throws Exception {
+        stubFor(post(urlEqualTo("/graphql")).withRequestBody(containing("apiKeyUser"))
+            .willReturn(okJson(SpaceliftWireMock.session(Instant.now().plusSeconds(5)))));
+        SpaceliftWireMock.stubOperation("viewer", """
+            {"data":{"viewer":{"id":"me"}}}""");
+
+        // ofExpression already skips the cache, a property read from a flow does not.
+        var cachedToken = Property.<String>builder().expression("{{ now() }}").build();
+        try (var client = connection(wm).oidcToken(cachedToken).build().client(runContextFactory.of())) {
+            client.query(DOCUMENT, Map.of());
+            client.query(DOCUMENT, Map.of());
+        }
+
+        var exchanges = SpaceliftWireMock.requests("apiKeyUser");
+        assertThat(exchanges.size(), is(2));
+        assertThat(exchanges.getFirst().path("variables").path("secret").asText().equals(exchanges.getLast().path("variables").path("secret").asText()), is(false));
+    }
+
+    @Test
+    void buildsUiLinksFromTheEndpointWhateverItsTrailingSlash(WireMockRuntimeInfo wm) throws Exception {
+        try (var client = connection(wm).endpoint(Property.ofValue("%s/".formatted(wm.getHttpBaseUrl()))).apiKeySecret(Property.ofValue("s")).build().client(runContextFactory.of())) {
+            assertThat(client.stackUrl("s1"), is("%s/stack/s1".formatted(wm.getHttpBaseUrl())));
+            assertThat(client.runUrl("s1", "r1"), is("%s/stack/s1/run/r1".formatted(wm.getHttpBaseUrl())));
+        }
+    }
+
+    @Test
     void rejectsBothSecretAndOidcToken(WireMockRuntimeInfo wm) throws Exception {
         try (var client = connection(wm).apiKeySecret(Property.ofValue("s")).oidcToken(Property.ofValue("t")).build().client(runContextFactory.of())) {
             var error = assertThrows(IllegalArgumentException.class, () -> client.query(DOCUMENT, Map.of()));
